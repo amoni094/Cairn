@@ -69,11 +69,16 @@ class SphinxLayer @Inject constructor() {
                 alphas[i] = alpha
                 val ss = Curve25519.sharedSecret(priv, hops[i].publicKey)
                     ?: return AppResult.Failure("X25519 rejected mix public key")
-                shared[i] = ss
-                keys[i] = HopKeys.derive(ss)
-                val blind = HkdfSha256.derive(ss, LABEL_BLIND, 32)
-                alpha = Curve25519.blind(alpha, blind)
-                priv = blind
+                try {
+                    shared[i] = ss
+                    keys[i] = HopKeys.derive(ss)
+                    val blind = HkdfSha256.derive(ss, LABEL_BLIND, 32)
+                    alpha = Curve25519.blind(alpha, blind)
+                    if (priv !== ephemeral) priv.fill(0)
+                    priv = blind
+                } finally {
+                    ss.fill(0)
+                }
             }
             // Danezis §3: filler XORs each hop's header PRG into a shifting suffix window.
             // Uses the same enc key+nonce as header encrypt (not a separate filler key).
@@ -106,6 +111,12 @@ class SphinxLayer @Inject constructor() {
             ephemeral.fill(0)
             if (priv !== ephemeral) priv.fill(0)
             shared.forEach { it.fill(0) }
+            keys.forEach {
+                it.enc.fill(0)
+                it.mac.fill(0)
+                it.payload.fill(0)
+                it.nonce.fill(0)
+            }
         }
     }
 
@@ -115,8 +126,9 @@ class SphinxLayer @Inject constructor() {
         }
         val ss = Curve25519.sharedSecret(nodePrivate, packet.alpha)
             ?: return AppResult.Failure("Rejected identity/low-order shared secret")
+        var keys = HopKeys.empty()
         try {
-            val keys = HopKeys.derive(ss)
+            keys = HopKeys.derive(ss)
             val expected = hmacGamma(keys.mac, packet.alpha, packet.beta, packet.payload)
             if (!expected.constantTimeEquals(packet.gamma)) {
                 return AppResult.Failure("Sphinx gamma mismatch")
@@ -145,6 +157,10 @@ class SphinxLayer @Inject constructor() {
             )
         } finally {
             ss.fill(0)
+            keys.enc.fill(0)
+            keys.mac.fill(0)
+            keys.payload.fill(0)
+            keys.nonce.fill(0)
         }
     }
 

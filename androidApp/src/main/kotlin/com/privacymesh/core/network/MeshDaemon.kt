@@ -24,8 +24,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.runBlocking
 
 /**
  * Mesh foreground service. Prefers [connectedDevice]; falls back to dataSync
@@ -75,14 +75,15 @@ class MeshDaemon : Service() {
     }
 
     override fun onDestroy() {
-        runBlocking(Dispatchers.IO) {
+        super.onDestroy()
+        // onDestroy runs on main thread; use NonCancellable to flush without blocking.
+        scope.launch(NonCancellable) {
             runCatching { bearers.stopAll() }
             reticulum.shutdown()
             database.wipeWal()
             keyManager.wipeSessionKeys()
         }
         scope.cancel()
-        super.onDestroy()
     }
 
     private suspend fun bootWithBackoff() {

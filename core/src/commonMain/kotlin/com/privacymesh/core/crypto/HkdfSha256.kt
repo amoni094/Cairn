@@ -24,23 +24,33 @@ internal object HkdfSha256 {
         var t = ByteArray(0)
         var offset = 0
         var counter = 1
-        while (offset < length) {
-            mac.reset()
-            mac.update(t)
-            mac.update(info)
-            mac.update(counter.toByte())
-            t = mac.doFinal()
-            val n = minOf(HASH_LEN, length - offset)
-            System.arraycopy(t, 0, out, offset, n)
-            offset += n
-            counter += 1
+        try {
+            while (offset < length) {
+                val prev = t
+                mac.reset()
+                mac.update(prev)
+                mac.update(info)
+                mac.update(counter.toByte())
+                t = mac.doFinal()
+                if (prev.isNotEmpty()) prev.fill(0)
+                val n = minOf(HASH_LEN, length - offset)
+                System.arraycopy(t, 0, out, offset, n)
+                offset += n
+                counter += 1
+            }
+            return out
+        } finally {
+            t.fill(0)
         }
-        return out
     }
 
     fun derive(ikm: ByteArray, info: String, length: Int = 32, salt: ByteArray = ByteArray(0)): ByteArray {
         val prk = extract(salt, ikm)
-        return expand(prk, info.toByteArray(Charsets.US_ASCII), length)
+        return try {
+            expand(prk, info.toByteArray(Charsets.US_ASCII), length)
+        } finally {
+            prk.fill(0)
+        }
     }
 
     fun hmacSha256(key: ByteArray, data: ByteArray): ByteArray {

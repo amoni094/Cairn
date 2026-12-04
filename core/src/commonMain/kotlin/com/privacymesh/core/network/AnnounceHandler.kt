@@ -50,11 +50,10 @@ class AnnounceHandler @Inject constructor(
     }
 
     private fun parse(raw: ByteArray, bearer: BearerType): MixCapablePeer? {
-        // Minimum: 16 (meshId) + 32 (mixPk) + 1 (flags) = 49 bytes
-        if (raw.size < 49) return null
-        val meshId = raw.copyOfRange(0, 16)
-        val mixPk = raw.copyOfRange(16, 48)
-        val flags = raw[48].toInt() and 0xFF
+        if (raw.size < MIN_ANNOUNCE_LEN) return null
+        val meshId = raw.copyOfRange(0, MESH_ID_LEN)
+        val mixPk = raw.copyOfRange(MESH_ID_LEN, FLAGS_OFFSET)
+        val flags = raw[FLAGS_OFFSET].toInt() and 0xFF
         val isMix = flags and 0x01 != 0
         val isInternet = flags and 0x02 != 0
 
@@ -62,21 +61,21 @@ class AnnounceHandler @Inject constructor(
         var relayPublicKey: ByteArray? = null
 
         if (isInternet) {
-            // Parse jurisdiction length + string + relay public key
-            if (raw.size < 51) return null
-            val jurisdictionLen = ((raw[49].toInt() and 0xFF) shl 8) or (raw[50].toInt() and 0xFF)
-            if (jurisdictionLen < 0 || jurisdictionLen > 8) return null  // sanity check
-            val jEnd = 51 + jurisdictionLen
-            if (raw.size < jEnd + 32) return null
+            if (raw.size < JURISDICTION_DATA_OFFSET) return null
+            val jurisdictionLen =
+                ((raw[JURISDICTION_LEN_OFFSET].toInt() and 0xFF) shl 8) or
+                    (raw[JURISDICTION_LEN_OFFSET + 1].toInt() and 0xFF)
+            if (jurisdictionLen < 0 || jurisdictionLen > MAX_JURISDICTION_LEN) return null
+            val jEnd = JURISDICTION_DATA_OFFSET + jurisdictionLen
+            if (raw.size < jEnd + RELAY_PK_LEN) return null
             jurisdiction = if (jurisdictionLen > 0) {
-                String(raw.copyOfRange(51, jEnd), Charsets.US_ASCII)
+                String(raw.copyOfRange(JURISDICTION_DATA_OFFSET, jEnd), Charsets.US_ASCII)
                     .uppercase()
                     .filter { it.isLetter() }
-                    .take(8)
+                    .take(MAX_JURISDICTION_LEN)
                     .ifEmpty { null }
             } else null
-            relayPublicKey = raw.copyOfRange(jEnd, jEnd + 32)
-            // Reject if relay public key is all zeros (invalid)
+            relayPublicKey = raw.copyOfRange(jEnd, jEnd + RELAY_PK_LEN)
             if (relayPublicKey.all { it == 0.toByte() }) relayPublicKey = null
         }
 
@@ -90,5 +89,17 @@ class AnnounceHandler @Inject constructor(
             interfaceIsRf = bearer.isRf,
             lastSeenMs = System.currentTimeMillis(),
         )
+    }
+
+    private companion object {
+        const val MESH_ID_LEN = 16
+        const val MIX_PK_LEN = 32
+        const val FLAGS_OFFSET = MESH_ID_LEN + MIX_PK_LEN  // 48
+        const val MIN_ANNOUNCE_LEN = FLAGS_OFFSET + 1       // 49
+        const val JURISDICTION_LEN_OFFSET = MIN_ANNOUNCE_LEN  // 49
+        const val JURISDICTION_LEN_BYTES = 2
+        const val JURISDICTION_DATA_OFFSET = JURISDICTION_LEN_OFFSET + JURISDICTION_LEN_BYTES  // 51
+        const val MAX_JURISDICTION_LEN = 8
+        const val RELAY_PK_LEN = 32
     }
 }

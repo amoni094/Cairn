@@ -114,44 +114,55 @@ class InternetRelayProtocol @Inject constructor(
 
     private suspend fun pickNode(): InternetCapableNode? {
         val peers = tracker.internetCapable()
-        // Hard-reject AU exits (spec §14b Profile 3: AU exit is a MUST-NOT-SHIP).
-        // Score lower = preferred: non-FVEY=0, FVEY-excl-AU=1, AU=hard reject.
-        val best = peers
-            .filter { it.relayPublicKey != null && it.relayPublicKey.size == 32 }
-            .filterNot { it.jurisdiction.equals("AU", ignoreCase = true) }
-            .minByOrNull { jurisdictionPenalty(it.jurisdiction) }
-            ?: return null
-        val relayPk = best.relayPublicKey ?: return null
-        return InternetCapableNode(
-            meshId = best.meshId,
-            jurisdiction = best.jurisdiction ?: "UN",
-            bandwidthKbps = best.bandwidthKbps,
-            relayPort = 7777,
-            relayPublicKey = relayPk,
-            lastSeenMs = best.lastSeenMs,
-            rfHops = 1,
-        )
-    }
-
-    /**
-     * Lower score = more preferred relay jurisdiction.
-     * AU is excluded before this is called (hard reject).
-     * Five Eyes (excl. AU): 85, Fourteen Eyes / EU retention: 60, other: 30.
-     * Hardcoded heuristic — not a complete legal database; self-reported by relay.
-     */
-    private fun jurisdictionPenalty(cc: String?): Int = when (cc?.uppercase()) {
-        "AU" -> Int.MAX_VALUE
-        "US", "CA", "GB", "NZ" -> 85           // Five Eyes excl. AU
-        "DE", "FR", "NL", "SE", "NO", "DK",    // Fourteen Eyes / EU data retention
-        "BE", "IT", "ES", "PT", "PL" -> 60
-        "CH", "IS" -> 10                         // High-resistance jurisdictions
-        null, "UN" -> 50                         // Unknown — treat as moderate risk
-        else -> 30                               // All others: preferred
+        val pool = peers.mapNotNull { peer ->
+            val relayPk = peer.relayPublicKey ?: return@mapNotNull null
+            if (relayPk.size != 32) return@mapNotNull null
+            InternetCapableNode(
+                meshId = peer.meshId,
+                jurisdiction = peer.jurisdiction ?: "UN",
+                bandwidthKbps = peer.bandwidthKbps,
+                relayPort = 7777,
+                relayPublicKey = relayPk,
+                lastSeenMs = peer.lastSeenMs,
+                rfHops = 1,
+            )
+        }
+        return Companion.pickNode(pool)
     }
 
     companion object {
         private const val TAG = "InternetRelay"
         private const val INFO = "exit-relay-v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val PENALTY_HIGH_RESISTANCE = 10
+        private const val PENALTY_UNKNOWN = 50
+        private const val PENALTY_NEUTRAL = 30
+        private const val PENALTY_FOURTEEN_EYES = 60
+        private const val PENALTY_FIVE_EYES = 85
+
+        /**
+         * Hard-reject AU exits (spec §14b Profile 3). Lower penalty = preferred.
+         * Exposed for tests; not a complete legal database — self-reported by relay.
+         */
+        internal fun pickNode(pool: List<InternetCapableNode>): InternetCapableNode? {
+            return pool
+                .filter { it.relayPublicKey.size == 32 }
+                .filterNot { it.jurisdiction.equals("AU", ignoreCase = true) }
+                .minByOrNull { jurisdictionPenalty(it.jurisdiction) }
+        }
+
+        /**
+         * Lower score = more preferred relay jurisdiction.
+         * AU is excluded before this is called (hard reject).
+         */
+        private fun jurisdictionPenalty(cc: String?): Int = when (cc?.uppercase()) {
+            "AU" -> Int.MAX_VALUE
+            "US", "CA", "GB", "NZ" -> PENALTY_FIVE_EYES
+            "DE", "FR", "NL", "SE", "NO", "DK",
+            "BE", "IT", "ES", "PT", "PL" -> PENALTY_FOURTEEN_EYES
+            "CH", "IS" -> PENALTY_HIGH_RESISTANCE
+            null, "UN" -> PENALTY_UNKNOWN
+            else -> PENALTY_NEUTRAL
+        }
     }
 }
