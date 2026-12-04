@@ -75,7 +75,7 @@ class MeshDaemon : Service() {
     }
 
     override fun onDestroy() {
-        runBlocking {
+        runBlocking(Dispatchers.IO) {
             runCatching { bearers.stopAll() }
             reticulum.shutdown()
             database.wipeWal()

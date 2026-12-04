@@ -24,6 +24,10 @@ internal class JvmDatabase(
         require(passphrase.size == PASSPHRASE_BYTES && passphrase.any { it != 0.toByte() }) {
             "database passphrase must be 32 non-zero bytes"
         }
+        error(
+            "Refusing to open desktop DB: org.xerial:sqlite-jdbc is plaintext SQLite. " +
+                "PRAGMA key is a no-op. Wire a SQLCipher JDBC amalgamation before storing messages.",
+        )
         val dir = File(storagePath)
         dir.mkdirs()
         val file = File(dir, DatabaseNames.FILE)
@@ -32,10 +36,14 @@ internal class JvmDatabase(
         connection.autoCommit = true
         // Documented gap: SQLCipher PRAGMA key is issued but ignored by vanilla sqlite-jdbc.
         val hex = passphrase.joinToString("") { b -> "%02x".format(b) }
-        connection.createStatement().use { st ->
-            st.execute("PRAGMA key = \"x'$hex'\"")
-            st.execute("PRAGMA journal_mode = WAL")
-            st.execute("PRAGMA foreign_keys = ON")
+        try {
+            connection.createStatement().use { st ->
+                st.execute("PRAGMA key = \"x'$hex'\"")
+                st.execute("PRAGMA journal_mode = WAL")
+                st.execute("PRAGMA foreign_keys = ON")
+            }
+        } finally {
+            // hex is immutable; passphrase is caller-owned and wiped after construction
         }
         SecureLog.w(
             TAG,

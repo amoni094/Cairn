@@ -7,12 +7,12 @@ import com.privacymesh.core.util.SecureLog
 import com.privacymesh.core.util.wipe
 import java.io.File
 import java.security.KeyStore
+import java.security.SecureRandom
 import javax.crypto.AEADBadTagException
 import javax.crypto.Cipher
 import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
 import javax.crypto.spec.GCMParameterSpec
-import kotlin.random.Random
 
 /**
  * Android Keystore AES-256-GCM wrapping of identity seed and SQLCipher passphrase.
@@ -107,7 +107,7 @@ actual class KeyManager actual constructor(
             return unwrap(file, size)
         }
         val fresh = ByteArray(size)
-        Random.Default.nextBytes(fresh)
+        SecureRandom().nextBytes(fresh)
         when (val w = wrap(fresh, file)) {
             is AppResult.Failure -> {
                 fresh.wipe()
@@ -182,7 +182,14 @@ actual class KeyManager actual constructor(
 
     actual suspend fun rotateIdentity(): AppResult<Unit> {
         wipeSessionKeys()
-        if (!seedFile().delete() && seedFile().exists()) {
+        val file = seedFile()
+        if (file.exists()) {
+            val overwrite = ByteArray(file.length().toInt().coerceAtLeast(1))
+            SecureRandom().nextBytes(overwrite)
+            file.writeBytes(overwrite)
+            overwrite.wipe()
+        }
+        if (!file.delete() && file.exists()) {
             return AppResult.Failure("could not delete identity blob")
         }
         SecureLog.i(TAG) { "identity rotated" }

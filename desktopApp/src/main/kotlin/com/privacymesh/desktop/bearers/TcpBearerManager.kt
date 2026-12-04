@@ -24,10 +24,12 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * TCP listen + UDP multicast discovery on the LAN.
+ * TCP listen + UDP multicast discovery.
  *
- * Timeouts: accept/read/multicast all use [SO_TIMEOUT_MS] — no infinite blocking
- * reads. Port [DEFAULT_PORT] (4242) is configurable via constructor.
+ * Bind is loopback-only so the mesh port is not exposed on the LAN without
+ * explicit consent. Accepted frames are logged, not forwarded: mDNS identity
+ * is unauthenticated in Phase 1. Timeouts: accept/read/multicast all use
+ * [SO_TIMEOUT_MS] — no infinite blocking reads.
  */
 class TcpBearerManager(
     private val port: Int = DEFAULT_PORT,
@@ -47,7 +49,7 @@ class TcpBearerManager(
         scope = started
         val ss = ServerSocket()
         ss.soTimeout = SO_TIMEOUT_MS
-        ss.bind(InetSocketAddress(port))
+        ss.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), port))
         server = ss
         val ms = MulticastSocket(MDNS_PORT)
         ms.soTimeout = SO_TIMEOUT_MS

@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.sos.SosManager
 import com.privacymesh.core.util.AppResult
+import com.privacymesh.core.util.wipe
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.flow.SharingStarted
@@ -32,9 +33,13 @@ class SosViewModel @Inject constructor(
         viewModelScope.launch {
             val id = when (val r = keys.meshId()) {
                 is AppResult.Success -> r.value
-                is AppResult.Failure -> ByteArray(16)
+                is AppResult.Failure -> return@launch
             }
-            sos.confirmAndStart(id, ByteArray(32))
+            try {
+                sos.confirmAndStart(id)
+            } finally {
+                id.wipe()
+            }
         }
     }
 }

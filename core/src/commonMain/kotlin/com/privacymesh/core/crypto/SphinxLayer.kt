@@ -64,44 +64,49 @@ class SphinxLayer @Inject constructor() {
         val keys = Array(HOPS) { HopKeys.empty() }
         val alphas = Array(HOPS) { ByteArray(0) }
         var priv = ephemeral
-        for (i in 0 until HOPS) {
-            alphas[i] = alpha
-            val ss = Curve25519.sharedSecret(priv, hops[i].publicKey)
-                ?: return AppResult.Failure("X25519 rejected mix public key")
-            shared[i] = ss
-            keys[i] = HopKeys.derive(ss)
-            val blind = HkdfSha256.derive(ss, LABEL_BLIND, 32)
-            alpha = Curve25519.blind(alpha, blind)
-            priv = blind
-        }
-        // Danezis §3: filler XORs each hop's header PRG into a shifting suffix window.
-        // Uses the same enc key+nonce as header encrypt (not a separate filler key).
-        // The filler PRG at hop i covers only the suffix that becomes visible after
-        // (i+1) left-shifts of BLOCK_LEN during peel, so β stays indistinguishable.
-        var filler = ByteArray(BETA_LEN)
-        for (i in 0 until HOPS - 1) {
-            val prg = ChaCha20.xor(keys[i].enc, keys[i].nonce, ByteArray(BETA_LEN))
-            val off = (i + 1) * BLOCK_LEN
-            for (j in off until BETA_LEN) {
-                filler[j] = (filler[j].toInt() xor prg[j].toInt()).toByte()
+        try {
+            for (i in 0 until HOPS) {
+                alphas[i] = alpha
+                val ss = Curve25519.sharedSecret(priv, hops[i].publicKey)
+                    ?: return AppResult.Failure("X25519 rejected mix public key")
+                shared[i] = ss
+                keys[i] = HopKeys.derive(ss)
+                val blind = HkdfSha256.derive(ss, LABEL_BLIND, 32)
+                alpha = Curve25519.blind(alpha, blind)
+                priv = blind
             }
+            // Danezis §3: filler XORs each hop's header PRG into a shifting suffix window.
+            // Uses the same enc key+nonce as header encrypt (not a separate filler key).
+            // The filler PRG at hop i covers only the suffix that becomes visible after
+            // (i+1) left-shifts of BLOCK_LEN during peel, so β stays indistinguishable.
+            var filler = ByteArray(BETA_LEN)
+            for (i in 0 until HOPS - 1) {
+                val prg = ChaCha20.xor(keys[i].enc, keys[i].nonce, ByteArray(BETA_LEN))
+                val off = (i + 1) * BLOCK_LEN
+                for (j in off until BETA_LEN) {
+                    filler[j] = (filler[j].toInt() xor prg[j].toInt()).toByte()
+                }
+            }
+            var beta = filler
+            var gamma = ByteArray(GAMMA_LEN)
+            var payloadCt = payload
+            for (i in HOPS - 1 downTo 0) {
+                payloadCt = ChaCha20.xor(keys[i].payload, keys[i].nonce, payloadCt)
+                val block = routingBlock(hops[i], gamma)
+                val shifted = ByteArray(BETA_LEN)
+                System.arraycopy(block, 0, shifted, 0, BLOCK_LEN)
+                System.arraycopy(beta, 0, shifted, BLOCK_LEN, BETA_LEN - BLOCK_LEN)
+                beta = ChaCha20.xor(keys[i].enc, keys[i].nonce, shifted)
+                gamma = hmacGamma(keys[i].mac, alphas[i], beta, payloadCt)
+            }
+            return AppResult.Success(
+                SphinxPacket(alpha = alphas[0], beta = beta, gamma = gamma, payload = payloadCt),
+            )
+        } finally {
+            ephemeral.fill(0)
+            if (priv !== ephemeral) priv.fill(0)
+            shared.forEach { it.fill(0) }
         }
-        var beta = filler
-        var gamma = ByteArray(GAMMA_LEN)
-        var payloadCt = payload
-        for (i in HOPS - 1 downTo 0) {
-            payloadCt = ChaCha20.xor(keys[i].payload, keys[i].nonce, payloadCt)
-            val block = routingBlock(hops[i], gamma)
-            val shifted = ByteArray(BETA_LEN)
-            System.arraycopy(block, 0, shifted, 0, BLOCK_LEN)
-            System.arraycopy(beta, 0, shifted, BLOCK_LEN, BETA_LEN - BLOCK_LEN)
-            beta = ChaCha20.xor(keys[i].enc, keys[i].nonce, shifted)
-            gamma = hmacGamma(keys[i].mac, alphas[i], beta, payloadCt)
-        }
-        ephemeral.fill(0)
-        return AppResult.Success(
-            SphinxPacket(alpha = alphas[0], beta = beta, gamma = gamma, payload = payloadCt),
-        )
     }
 
     fun processHop(nodePrivate: ByteArray, packet: SphinxPacket): AppResult<PeeledHop> {
@@ -110,33 +115,37 @@ class SphinxLayer @Inject constructor() {
         }
         val ss = Curve25519.sharedSecret(nodePrivate, packet.alpha)
             ?: return AppResult.Failure("Rejected identity/low-order shared secret")
-        val keys = HopKeys.derive(ss)
-        val expected = hmacGamma(keys.mac, packet.alpha, packet.beta, packet.payload)
-        if (!expected.constantTimeEquals(packet.gamma)) {
-            return AppResult.Failure("Sphinx gamma mismatch")
+        try {
+            val keys = HopKeys.derive(ss)
+            val expected = hmacGamma(keys.mac, packet.alpha, packet.beta, packet.payload)
+            if (!expected.constantTimeEquals(packet.gamma)) {
+                return AppResult.Failure("Sphinx gamma mismatch")
+            }
+            val decryptedBeta = ChaCha20.xor(keys.enc, keys.nonce, packet.beta)
+            val dest = decryptedBeta.copyOfRange(0, DEST_LEN)
+            val nextGamma = decryptedBeta.copyOfRange(DEST_LEN, DEST_LEN + GAMMA_LEN)
+            val delay = decryptedBeta[DEST_LEN + GAMMA_LEN].toInt() and 0xFF
+            // Danezis peel: shift β left by BLOCK_LEN, append PRG suffix from the same enc stream.
+            val rest = decryptedBeta.copyOfRange(BLOCK_LEN, BETA_LEN)
+            val prg = ChaCha20.xor(keys.enc, keys.nonce, ByteArray(BETA_LEN))
+            val nextBeta = ByteArray(BETA_LEN)
+            System.arraycopy(rest, 0, nextBeta, 0, rest.size)
+            // Append the last BLOCK_LEN bytes of the PRG stream as the new filler tail.
+            System.arraycopy(prg, BETA_LEN - BLOCK_LEN, nextBeta, rest.size, BLOCK_LEN)
+            val nextAlpha = Curve25519.blind(packet.alpha, HkdfSha256.derive(ss, LABEL_BLIND, 32))
+            val nextPayload = ChaCha20.xor(keys.payload, keys.nonce, packet.payload)
+            val replayTag = HkdfSha256.derive(ss, LABEL_REPLAY, 32)
+            return AppResult.Success(
+                PeeledHop(
+                    nextDestination = dest,
+                    delayBucket = delay,
+                    packet = SphinxPacket(nextAlpha, nextBeta, nextGamma, nextPayload),
+                    replayTag = replayTag,
+                ),
+            )
+        } finally {
+            ss.fill(0)
         }
-        val decryptedBeta = ChaCha20.xor(keys.enc, keys.nonce, packet.beta)
-        val dest = decryptedBeta.copyOfRange(0, DEST_LEN)
-        val nextGamma = decryptedBeta.copyOfRange(DEST_LEN, DEST_LEN + GAMMA_LEN)
-        val delay = decryptedBeta[DEST_LEN + GAMMA_LEN].toInt() and 0xFF
-        // Danezis peel: shift β left by BLOCK_LEN, append PRG suffix from the same enc stream.
-        val rest = decryptedBeta.copyOfRange(BLOCK_LEN, BETA_LEN)
-        val prg = ChaCha20.xor(keys.enc, keys.nonce, ByteArray(BETA_LEN))
-        val nextBeta = ByteArray(BETA_LEN)
-        System.arraycopy(rest, 0, nextBeta, 0, rest.size)
-        // Append the last BLOCK_LEN bytes of the PRG stream as the new filler tail.
-        System.arraycopy(prg, BETA_LEN - BLOCK_LEN, nextBeta, rest.size, BLOCK_LEN)
-        val nextAlpha = Curve25519.blind(packet.alpha, HkdfSha256.derive(ss, LABEL_BLIND, 32))
-        val nextPayload = ChaCha20.xor(keys.payload, keys.nonce, packet.payload)
-        val replayTag = HkdfSha256.derive(ss, LABEL_REPLAY, 32)
-        return AppResult.Success(
-            PeeledHop(
-                nextDestination = dest,
-                delayBucket = delay,
-                packet = SphinxPacket(nextAlpha, nextBeta, nextGamma, nextPayload),
-                replayTag = replayTag,
-            ),
-        )
     }
 
     private fun padPayload(inner: ByteArray): ByteArray {

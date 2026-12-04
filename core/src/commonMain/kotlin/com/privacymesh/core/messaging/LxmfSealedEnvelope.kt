@@ -44,12 +44,16 @@ class LxmfSealedEnvelope @Inject constructor() {
         return try {
             val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
             val key = HkdfSha256.derive(ss, INFO, 32)
-            ss.fill(0)
-            val ct = aeadEncrypt(key, nonce, plaintext, AAD)
-            AppResult.Success(Envelope(ct, nonce))
+            try {
+                val ct = aeadEncrypt(key, nonce, plaintext, AAD)
+                AppResult.Success(Envelope(ct, nonce))
+            } finally {
+                key.fill(0)
+            }
         } catch (_: Exception) {
-            ss.fill(0)
             AppResult.Failure("Failed to seal LXMF envelope")
+        } finally {
+            ss.fill(0)
         }
     }
 
@@ -66,11 +70,15 @@ class LxmfSealedEnvelope @Inject constructor() {
             ?: return AppResult.Failure("X25519 rejected sender public key")
         return try {
             val key = HkdfSha256.derive(ss, INFO, 32)
-            ss.fill(0)
-            AppResult.Success(aeadDecrypt(key, envelope.nonce, envelope.ciphertext, AAD))
+            try {
+                AppResult.Success(aeadDecrypt(key, envelope.nonce, envelope.ciphertext, AAD))
+            } finally {
+                key.fill(0)
+            }
         } catch (_: Exception) {
-            ss.fill(0)
             AppResult.Failure("Sealed envelope authentication failed")
+        } finally {
+            ss.fill(0)
         }
     }
 

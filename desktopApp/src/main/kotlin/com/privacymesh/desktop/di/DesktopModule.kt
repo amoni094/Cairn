@@ -14,6 +14,7 @@ import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.network.ReticulumBridge
+import com.privacymesh.core.relay.InternetRelayProtocol
 import com.privacymesh.core.routing.BearerDiversityScorer
 import com.privacymesh.core.routing.CompellabilityScorer
 import com.privacymesh.core.routing.PathSelector
@@ -55,6 +56,7 @@ object DesktopModule {
             }
         }
         single { MixCapableTracker() }
+        single { InternetRelayProtocol(get()) }
         single { CompellabilityScorer() }
         single { BearerDiversityScorer() }
         single { PathSelector(get(), get()) }

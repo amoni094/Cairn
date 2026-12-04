@@ -7,10 +7,11 @@ import java.io.File
 import java.io.FileOutputStream
 import java.nio.file.Files
 import java.nio.file.attribute.PosixFilePermission
+import java.nio.file.attribute.PosixFilePermissions
 import java.security.KeyStore
 import java.security.SecureRandom
-import javax.crypto.KeyGenerator
 import javax.crypto.SecretKey
+import javax.crypto.spec.SecretKeySpec
 import kotlin.io.path.exists
 
 /**
@@ -41,6 +42,27 @@ actual class KeyManager actual constructor(
         return File(home, ".config/privacymesh").absolutePath
     }
 
+    private fun createOwnerOnlyFile(file: File) {
+        if (file.exists()) {
+            restrictOwnerOnly(file)
+            return
+        }
+        file.parentFile?.mkdirs()
+        try {
+            Files.createFile(
+                file.toPath(),
+                PosixFilePermissions.asFileAttribute(
+                    setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                ),
+            )
+        } catch (_: UnsupportedOperationException) {
+            file.createNewFile()
+        } catch (_: java.nio.file.FileAlreadyExistsException) {
+            // raced; restrict below
+        }
+        restrictOwnerOnly(file)
+    }
+
     private fun restrictOwnerOnly(file: File) {
         try {
             val path = file.toPath()
@@ -60,6 +82,7 @@ actual class KeyManager actual constructor(
         if (!masterFile.exists()) {
             val bytes = ByteArray(MASTER_BYTES)
             SecureRandom().nextBytes(bytes)
+            createOwnerOnlyFile(masterFile)
             masterFile.writeBytes(bytes)
             restrictOwnerOnly(masterFile)
             val chars = CharArray(bytes.size) { i -> (bytes[i].toInt() and 0xFF).toChar() }
@@ -89,6 +112,7 @@ actual class KeyManager actual constructor(
     }
 
     private fun persist(store: KeyStore, password: CharArray) {
+        createOwnerOnlyFile(keystoreFile)
         FileOutputStream(keystoreFile).use { out -> store.store(out, password) }
         restrictOwnerOnly(keystoreFile)
     }
@@ -96,8 +120,6 @@ actual class KeyManager actual constructor(
     private fun unwrapOrCreate(alias: String, size: Int): AppResult<ByteArray> {
         return try {
             val store = loadOrCreateStore()
-            val existing = store.getKey(alias, masterPassword().also { /* wiped below */ })
-            // Re-open password properly
             val password = masterPassword()
             try {
                 val key = store.getKey(alias, password)
@@ -109,17 +131,9 @@ actual class KeyManager actual constructor(
                     }
                     return AppResult.Success(encoded)
                 }
-                val gen = KeyGenerator.getInstance("AES")
-                gen.init(size * 8)
-                val secret = gen.generateKey()
-                val encoded = secret.encoded.copyOf(size)
-                // AES-256 is 32 bytes; if size != 32 generate random instead
-                if (secret.encoded.size != size) {
-                    SecureRandom().nextBytes(encoded)
-                }
-                val entry = KeyStore.SecretKeyEntry(
-                    javax.crypto.spec.SecretKeySpec(encoded, "AES"),
-                )
+                val encoded = ByteArray(size)
+                SecureRandom().nextBytes(encoded)
+                val entry = KeyStore.SecretKeyEntry(SecretKeySpec(encoded, "AES"))
                 store.setEntry(alias, entry, KeyStore.PasswordProtection(password))
                 persist(store, password)
                 AppResult.Success(encoded)
@@ -179,7 +193,7 @@ actual class KeyManager actual constructor(
         }
         if (pass.all { it == 0.toByte() }) {
             pass.wipe()
-            return AppResult.Failure("refusing zero SQLCipher passphrase")
+            return AppResult.Failure("refusing zero database passphrase")
         }
         cachedPassphrase = pass.copyOf()
         return AppResult.Success(pass)
@@ -195,10 +209,18 @@ actual class KeyManager actual constructor(
         return try {
             val store = loadOrCreateStore()
             val password = masterPassword()
+            val overwrite = ByteArray(IdentityDerivation.SEED_BYTES)
+            SecureRandom().nextBytes(overwrite)
             try {
-                store.deleteEntry(ALIAS_SEED)
-                persist(store, password)
+                if (store.containsAlias(ALIAS_SEED)) {
+                    val scramble = KeyStore.SecretKeyEntry(SecretKeySpec(overwrite, "AES"))
+                    store.setEntry(ALIAS_SEED, scramble, KeyStore.PasswordProtection(password))
+                    persist(store, password)
+                    store.deleteEntry(ALIAS_SEED)
+                    persist(store, password)
+                }
             } finally {
+                overwrite.wipe()
                 password.fill('\u0000')
             }
             SecureLog.i(TAG) { "identity rotated" }

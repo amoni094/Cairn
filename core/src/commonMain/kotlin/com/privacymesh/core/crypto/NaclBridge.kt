@@ -34,6 +34,7 @@ class NaclBridge @Inject constructor() {
 
     init {
         native = try {
+            runCatching { System.loadLibrary("sodium") }
             Native.load("sodium", Sodium::class.java).also { it.sodium_init() }
         } catch (_: Throwable) {
             null
@@ -93,7 +94,10 @@ class NaclBridge @Inject constructor() {
 
     fun ed25519Public(seed: ByteArray): AppResult<ByteArray> {
         return try {
-            AppResult.Success(ed25519KeyPairFromSeed(seed).first)
+            val pair = ed25519KeyPairFromSeed(seed)
+            val pk = pair.first
+            pair.second.fill(0)
+            AppResult.Success(pk)
         } catch (t: Throwable) {
             AppResult.Failure("Ed25519 unavailable", t)
         }

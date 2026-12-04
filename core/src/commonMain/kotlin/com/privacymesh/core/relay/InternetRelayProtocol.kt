@@ -118,7 +118,7 @@ class InternetRelayProtocol @Inject constructor(
         // Score lower = preferred: non-FVEY=0, FVEY-excl-AU=1, AU=hard reject.
         val best = peers
             .filter { it.relayPublicKey != null && it.relayPublicKey.size == 32 }
-            .filterNot { it.jurisdiction == "AU" }  // HARD REJECT — never relay out through AU WAN
+            .filterNot { it.jurisdiction.equals("AU", ignoreCase = true) }
             .minByOrNull { jurisdictionPenalty(it.jurisdiction) }
             ?: return null
         val relayPk = best.relayPublicKey ?: return null
@@ -140,6 +140,7 @@ class InternetRelayProtocol @Inject constructor(
      * Hardcoded heuristic — not a complete legal database; self-reported by relay.
      */
     private fun jurisdictionPenalty(cc: String?): Int = when (cc?.uppercase()) {
+        "AU" -> Int.MAX_VALUE
         "US", "CA", "GB", "NZ" -> 85           // Five Eyes excl. AU
         "DE", "FR", "NL", "SE", "NO", "DK",    // Fourteen Eyes / EU data retention
         "BE", "IT", "ES", "PT", "PL" -> 60
