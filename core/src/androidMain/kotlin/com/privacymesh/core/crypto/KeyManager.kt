@@ -1,0 +1,201 @@
+package com.privacymesh.core.crypto
+
+import android.security.keystore.KeyGenParameterSpec
+import android.security.keystore.KeyProperties
+import com.privacymesh.core.util.AppResult
+import com.privacymesh.core.util.SecureLog
+import com.privacymesh.core.util.wipe
+import java.io.File
+import java.security.KeyStore
+import javax.crypto.AEADBadTagException
+import javax.crypto.Cipher
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import javax.crypto.spec.GCMParameterSpec
+import kotlin.random.Random
+
+/**
+ * Android Keystore AES-256-GCM wrapping of identity seed and SQLCipher passphrase.
+ *
+ * Blobs live under [filesDirPath]. The wrapping key never leaves Keystore.
+ * User-authentication is not required so the daemon can unwrap unattended;
+ * a stolen unlocked device is therefore in-scope.
+ */
+actual class KeyManager actual constructor(
+    private val nacl: NaclBridge,
+    filesDirPath: String,
+) {
+    private val filesDir = File(filesDirPath)
+
+    private val keyStore: KeyStore = KeyStore.getInstance(ANDROID_KEYSTORE).apply { load(null) }
+
+    @Volatile
+    private var cachedPassphrase: ByteArray? = null
+
+    private fun wrappingKey(): SecretKey {
+        if (keyStore.containsAlias(ALIAS_WRAP)) {
+            val entry = keyStore.getEntry(ALIAS_WRAP, null) as KeyStore.SecretKeyEntry
+            return entry.secretKey
+        }
+        val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
+        gen.init(
+            KeyGenParameterSpec.Builder(
+                ALIAS_WRAP,
+                KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT,
+            )
+                .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                .setKeySize(AES_KEY_BITS)
+                .setUserAuthenticationRequired(false)
+                .setRandomizedEncryptionRequired(true)
+                .build(),
+        )
+        return gen.generateKey()
+    }
+
+    private fun wrap(plain: ByteArray, file: File): AppResult<Unit> {
+        return try {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.ENCRYPT_MODE, wrappingKey())
+            val iv = cipher.iv
+            val ciphertext = cipher.doFinal(plain)
+            val out = ByteArray(iv.size + ciphertext.size)
+            System.arraycopy(iv, 0, out, 0, iv.size)
+            System.arraycopy(ciphertext, 0, out, iv.size, ciphertext.size)
+            file.parentFile?.mkdirs()
+            file.writeBytes(out)
+            out.wipe()
+            AppResult.Success(Unit)
+        } catch (t: Throwable) {
+            AppResult.Failure("keystore wrap failed", t)
+        }
+    }
+
+    private fun unwrap(file: File, expectedSize: Int): AppResult<ByteArray> {
+        if (!file.exists()) {
+            return AppResult.Failure("wrapped blob missing")
+        }
+        val packed = file.readBytes()
+        if (packed.size <= GCM_IV_BYTES) {
+            packed.wipe()
+            return AppResult.Failure("wrapped blob truncated")
+        }
+        return try {
+            val iv = packed.copyOfRange(0, GCM_IV_BYTES)
+            val ciphertext = packed.copyOfRange(GCM_IV_BYTES, packed.size)
+            packed.wipe()
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, wrappingKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
+            val plain = cipher.doFinal(ciphertext)
+            iv.wipe()
+            ciphertext.wipe()
+            if (plain.size != expectedSize) {
+                plain.wipe()
+                AppResult.Failure("unwrapped length mismatch")
+            } else {
+                AppResult.Success(plain)
+            }
+        } catch (e: AEADBadTagException) {
+            AppResult.Failure("keystore unwrap auth failed", e)
+        } catch (t: Throwable) {
+            AppResult.Failure("keystore unwrap failed", t)
+        }
+    }
+
+    private fun unwrapOrCreate(file: File, size: Int): AppResult<ByteArray> {
+        if (file.exists()) {
+            return unwrap(file, size)
+        }
+        val fresh = ByteArray(size)
+        Random.Default.nextBytes(fresh)
+        when (val w = wrap(fresh, file)) {
+            is AppResult.Failure -> {
+                fresh.wipe()
+                return w
+            }
+            is AppResult.Success -> Unit
+        }
+        return AppResult.Success(fresh)
+    }
+
+    private fun seedFile(): File = File(filesDir, "identity.seed.wrapped")
+    private fun passFile(): File = File(filesDir, "db.pass.wrapped")
+
+    actual suspend fun identityPublicKey(): AppResult<ByteArray> {
+        val seed = when (val r = unwrapOrCreate(seedFile(), IdentityDerivation.SEED_BYTES)) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> return r
+        }
+        val result = nacl.ed25519Public(seed)
+        seed.wipe()
+        return result
+    }
+
+    actual suspend fun identityX25519Private(): AppResult<ByteArray> {
+        val seed = when (val r = unwrapOrCreate(seedFile(), IdentityDerivation.SEED_BYTES)) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> return r
+        }
+        val derived = IdentityDerivation.x25519Private(seed, nacl)
+        seed.wipe()
+        return derived
+    }
+
+    actual suspend fun identityX25519Public(): AppResult<ByteArray> {
+        val privateKey = when (val r = identityX25519Private()) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> return r
+        }
+        val pub = IdentityDerivation.x25519Public(privateKey, nacl)
+        privateKey.wipe()
+        return pub
+    }
+
+    actual suspend fun meshId(): AppResult<ByteArray> {
+        val pub = when (val r = identityPublicKey()) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> return r
+        }
+        val id = IdentityDerivation.meshId(pub)
+        pub.wipe()
+        return AppResult.Success(id)
+    }
+
+    actual suspend fun databasePassphrase(): AppResult<ByteArray> {
+        cachedPassphrase?.let { return AppResult.Success(it.copyOf()) }
+        val pass = when (val r = unwrapOrCreate(passFile(), IdentityDerivation.PASSPHRASE_BYTES)) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> return r
+        }
+        if (pass.all { it == 0.toByte() }) {
+            pass.wipe()
+            return AppResult.Failure("refusing zero SQLCipher passphrase")
+        }
+        cachedPassphrase = pass.copyOf()
+        return AppResult.Success(pass)
+    }
+
+    actual fun wipeSessionKeys() {
+        cachedPassphrase?.wipe()
+        cachedPassphrase = null
+    }
+
+    actual suspend fun rotateIdentity(): AppResult<Unit> {
+        wipeSessionKeys()
+        if (!seedFile().delete() && seedFile().exists()) {
+            return AppResult.Failure("could not delete identity blob")
+        }
+        SecureLog.i(TAG) { "identity rotated" }
+        return AppResult.Success(Unit)
+    }
+
+    companion object {
+        private const val TAG = "KeyManager"
+        private const val ANDROID_KEYSTORE = "AndroidKeyStore"
+        private const val ALIAS_WRAP = "privacymesh_wrap"
+        private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val AES_KEY_BITS = 256
+        private const val GCM_IV_BYTES = 12
+        private const val GCM_TAG_BITS = 128
+    }
+}

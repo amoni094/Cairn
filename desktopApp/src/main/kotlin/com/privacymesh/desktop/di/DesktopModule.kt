@@ -1,0 +1,78 @@
+package com.privacymesh.desktop.di
+
+import com.privacymesh.core.crypto.KeyManager
+import com.privacymesh.core.crypto.NaclBridge
+import com.privacymesh.core.crypto.ReplayCache
+import com.privacymesh.core.crypto.SphinxLayer
+import com.privacymesh.core.db.AppDatabase
+import com.privacymesh.core.messaging.ConversationManager
+import com.privacymesh.core.messaging.DraftQueue
+import com.privacymesh.core.messaging.LxmfSealedEnvelope
+import com.privacymesh.core.messaging.MessageRepository
+import com.privacymesh.core.network.AnnounceHandler
+import com.privacymesh.core.network.BearerManager
+import com.privacymesh.core.network.MeshPreferences
+import com.privacymesh.core.network.MixCapableTracker
+import com.privacymesh.core.network.ReticulumBridge
+import com.privacymesh.core.routing.BearerDiversityScorer
+import com.privacymesh.core.routing.CompellabilityScorer
+import com.privacymesh.core.routing.PathSelector
+import com.privacymesh.core.util.AppResult
+import com.privacymesh.core.util.wipe
+import com.privacymesh.desktop.bearers.TcpBearerManager
+import com.privacymesh.desktop.bearers.TorBearerManager
+import com.privacymesh.desktop.daemon.DesktopDaemon
+import com.privacymesh.desktop.prefs.FileMeshPreferences
+import java.io.File
+import kotlinx.coroutines.runBlocking
+import org.koin.dsl.module
+
+/**
+ * Manual Koin graph. Core types are constructed here; core never imports desktop.
+ */
+object DesktopModule {
+    private fun configDir(): File {
+        val home = System.getProperty("user.home") ?: "."
+        return File(home, ".config/privacymesh").also { it.mkdirs() }
+    }
+
+    val module = module {
+        single { NaclBridge() }
+        single { KeyManager(get(), configDir().absolutePath) }
+        single<MeshPreferences> { FileMeshPreferences(configDir()) }
+        single {
+            val keys: KeyManager = get()
+            val pass = runBlocking {
+                when (val r = keys.databasePassphrase()) {
+                    is AppResult.Success -> r.value
+                    is AppResult.Failure -> error("database passphrase unavailable: ${r.message}")
+                }
+            }
+            try {
+                AppDatabase(configDir().absolutePath, pass)
+            } finally {
+                pass.wipe()
+            }
+        }
+        single { MixCapableTracker() }
+        single { CompellabilityScorer() }
+        single { BearerDiversityScorer() }
+        single { PathSelector(get(), get()) }
+        single { SphinxLayer() }
+        single { LxmfSealedEnvelope() }
+        single { get<AppDatabase>().conversationDao() }
+        single { get<AppDatabase>().messageDao() }
+        single { get<AppDatabase>().peerDao() }
+        single { get<AppDatabase>().replayTagDao() }
+        single { ReplayCache(get()) }
+        single { ConversationManager(get()) }
+        single { MessageRepository(get()) }
+        single { DraftQueue(get(), get(), get(), get(), get(), get(), get(), get()) }
+        single { AnnounceHandler(get(), get()) }
+        single { ReticulumBridge(isLowRam = false) }
+        single { TcpBearerManager() }
+        single { TorBearerManager() }
+        single { BearerManager(listOf(get<TcpBearerManager>(), get<TorBearerManager>())) }
+        single { DesktopDaemon(get(), get(), get(), get()) }
+    }
+}

@@ -1,0 +1,49 @@
+package com.privacymesh.viewmodel
+
+import androidx.lifecycle.ViewModel
+import androidx.lifecycle.viewModelScope
+import com.privacymesh.core.db.entities.MessageEntity
+import com.privacymesh.core.messaging.ConversationManager
+import com.privacymesh.core.messaging.DraftQueue
+import com.privacymesh.core.messaging.MessageRepository
+import com.privacymesh.core.util.AppResult
+import dagger.hilt.android.lifecycle.HiltViewModel
+import javax.inject.Inject
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.flatMapLatest
+import kotlinx.coroutines.flow.flowOf
+import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
+
+@HiltViewModel
+class ConversationViewModel @Inject constructor(
+    private val messages: MessageRepository,
+    private val conversations: ConversationManager,
+    private val drafts: DraftQueue,
+) : ViewModel() {
+    private val conversationId = MutableStateFlow(0L)
+    val error = MutableStateFlow<String?>(null)
+
+    @OptIn(ExperimentalCoroutinesApi::class)
+    val timeline: StateFlow<List<MessageEntity>> = conversationId.flatMapLatest { id ->
+        if (id == 0L) flowOf(emptyList()) else messages.observe(id)
+    }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), emptyList())
+
+    fun bind(id: Long) {
+        conversationId.value = id
+    }
+
+    fun send(text: String) {
+        val id = conversationId.value
+        if (id == 0L || text.isBlank()) return
+        viewModelScope.launch {
+            when (val r = drafts.enqueue(DraftQueue.Draft(id, text.toByteArray()))) {
+                is AppResult.Success -> error.value = null
+                is AppResult.Failure -> error.value = r.message
+            }
+        }
+    }
+}

@@ -1,0 +1,70 @@
+plugins {
+    alias(libs.plugins.kotlin.multiplatform)
+    alias(libs.plugins.android.library)
+    alias(libs.plugins.ksp)
+}
+
+kotlin {
+    androidTarget {
+        compilations.all {
+            compileTaskProvider.configure {
+                compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+            }
+        }
+    }
+    jvm {
+        compilations.all {
+            compileTaskProvider.configure {
+                compilerOptions.jvmTarget.set(org.jetbrains.kotlin.gradle.dsl.JvmTarget.JVM_17)
+            }
+        }
+    }
+    sourceSets {
+        val commonMain by getting {
+            dependencies {
+                implementation(libs.kotlinx.coroutines.core)
+                implementation(libs.javax.inject)
+                implementation(libs.jna)
+            }
+        }
+        val commonTest by getting {
+            dependencies {
+                implementation(libs.kotlin.test)
+                implementation(libs.kotlinx.coroutines.test)
+            }
+        }
+        val androidMain by getting {
+            dependencies {
+                implementation(libs.sqlcipher.android)
+                implementation(libs.room.runtime)
+                implementation(libs.room.ktx)
+                implementation(libs.sqlite)
+                implementation(libs.security.crypto)
+                implementation(libs.jna)
+            }
+        }
+        val jvmMain by getting {
+            dependencies {
+                implementation(libs.sqlite.jdbc)
+                implementation(libs.jna)
+                implementation(libs.slf4j.api)
+            }
+        }
+    }
+}
+
+android {
+    namespace = "com.privacymesh.core"
+    compileSdk = 35
+    defaultConfig {
+        minSdk = 26
+    }
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
+    }
+}
+
+dependencies {
+    add("kspAndroid", libs.room.compiler)
+}

@@ -1,0 +1,219 @@
+package com.privacymesh.core.crypto
+
+import com.privacymesh.core.util.AppResult
+import com.privacymesh.core.util.SecureLog
+import com.privacymesh.core.util.wipe
+import java.io.File
+import java.io.FileOutputStream
+import java.nio.file.Files
+import java.nio.file.attribute.PosixFilePermission
+import java.security.KeyStore
+import java.security.SecureRandom
+import javax.crypto.KeyGenerator
+import javax.crypto.SecretKey
+import kotlin.io.path.exists
+
+/**
+ * JVM identity store. Secret keys live in a PKCS12 file at
+ * `~/.config/privacymesh/keystore.p12` (mode 0600 on POSIX).
+ *
+ * Phase 1: PKCS12 password is derived from a 32-byte random file
+ * `~/.config/privacymesh/master.key` (also 0600). OS keychain (libsecret /
+ * Keychain / DPAPI) is not wired yet — a stolen home directory yields the
+ * keys. Documented gap.
+ */
+actual class KeyManager actual constructor(
+    private val nacl: NaclBridge,
+    filesDirPath: String,
+) {
+    private val configDir: File = File(
+        filesDirPath.ifBlank { defaultConfigDir() },
+    ).also { it.mkdirs() }
+
+    private val keystoreFile = File(configDir, KEYSTORE_NAME)
+    private val masterFile = File(configDir, MASTER_NAME)
+
+    @Volatile
+    private var cachedPassphrase: ByteArray? = null
+
+    private fun defaultConfigDir(): String {
+        val home = System.getProperty("user.home") ?: "."
+        return File(home, ".config/privacymesh").absolutePath
+    }
+
+    private fun restrictOwnerOnly(file: File) {
+        try {
+            val path = file.toPath()
+            if (path.exists()) {
+                Files.setPosixFilePermissions(
+                    path,
+                    setOf(PosixFilePermission.OWNER_READ, PosixFilePermission.OWNER_WRITE),
+                )
+            }
+        } catch (_: UnsupportedOperationException) {
+            // Windows: POSIX bits unavailable. NTFS ACLs not applied in Phase 1.
+            SecureLog.w(TAG, "could not set 0600 on keystore (non-POSIX FS)")
+        }
+    }
+
+    private fun masterPassword(): CharArray {
+        if (!masterFile.exists()) {
+            val bytes = ByteArray(MASTER_BYTES)
+            SecureRandom().nextBytes(bytes)
+            masterFile.writeBytes(bytes)
+            restrictOwnerOnly(masterFile)
+            val chars = CharArray(bytes.size) { i -> (bytes[i].toInt() and 0xFF).toChar() }
+            bytes.wipe()
+            return chars
+        }
+        val bytes = masterFile.readBytes()
+        val chars = CharArray(bytes.size) { i -> (bytes[i].toInt() and 0xFF).toChar() }
+        bytes.wipe()
+        return chars
+    }
+
+    private fun loadOrCreateStore(): KeyStore {
+        val store = KeyStore.getInstance("PKCS12")
+        val password = masterPassword()
+        try {
+            if (keystoreFile.exists()) {
+                keystoreFile.inputStream().use { store.load(it, password) }
+            } else {
+                store.load(null, password)
+                persist(store, password)
+            }
+        } finally {
+            password.fill('\u0000')
+        }
+        return store
+    }
+
+    private fun persist(store: KeyStore, password: CharArray) {
+        FileOutputStream(keystoreFile).use { out -> store.store(out, password) }
+        restrictOwnerOnly(keystoreFile)
+    }
+
+    private fun unwrapOrCreate(alias: String, size: Int): AppResult<ByteArray> {
+        return try {
+            val store = loadOrCreateStore()
+            val existing = store.getKey(alias, masterPassword().also { /* wiped below */ })
+            // Re-open password properly
+            val password = masterPassword()
+            try {
+                val key = store.getKey(alias, password)
+                if (key is SecretKey) {
+                    val encoded = key.encoded
+                    if (encoded.size != size) {
+                        encoded.wipe()
+                        return AppResult.Failure("stored key length mismatch")
+                    }
+                    return AppResult.Success(encoded)
+                }
+                val gen = KeyGenerator.getInstance("AES")
+                gen.init(size * 8)
+                val secret = gen.generateKey()
+                val encoded = secret.encoded.copyOf(size)
+                // AES-256 is 32 bytes; if size != 32 generate random instead
+                if (secret.encoded.size != size) {
+                    SecureRandom().nextBytes(encoded)
+                }
+                val entry = KeyStore.SecretKeyEntry(
+                    javax.crypto.spec.SecretKeySpec(encoded, "AES"),
+                )
+                store.setEntry(alias, entry, KeyStore.PasswordProtection(password))
+                persist(store, password)
+                AppResult.Success(encoded)
+            } finally {
+                password.fill('\u0000')
+            }
+        } catch (t: Throwable) {
+            AppResult.Failure("PKCS12 unwrap failed", t)
+        }
+    }
+
+    actual suspend fun identityPublicKey(): AppResult<ByteArray> {
+        val seed = when (val r = unwrapOrCreate(ALIAS_SEED, IdentityDerivation.SEED_BYTES)) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> return r
+        }
+        val result = nacl.ed25519Public(seed)
+        seed.wipe()
+        return result
+    }
+
+    actual suspend fun identityX25519Private(): AppResult<ByteArray> {
+        val seed = when (val r = unwrapOrCreate(ALIAS_SEED, IdentityDerivation.SEED_BYTES)) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> return r
+        }
+        val derived = IdentityDerivation.x25519Private(seed, nacl)
+        seed.wipe()
+        return derived
+    }
+
+    actual suspend fun identityX25519Public(): AppResult<ByteArray> {
+        val privateKey = when (val r = identityX25519Private()) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> return r
+        }
+        val pub = IdentityDerivation.x25519Public(privateKey, nacl)
+        privateKey.wipe()
+        return pub
+    }
+
+    actual suspend fun meshId(): AppResult<ByteArray> {
+        val pub = when (val r = identityPublicKey()) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> return r
+        }
+        val id = IdentityDerivation.meshId(pub)
+        pub.wipe()
+        return AppResult.Success(id)
+    }
+
+    actual suspend fun databasePassphrase(): AppResult<ByteArray> {
+        cachedPassphrase?.let { return AppResult.Success(it.copyOf()) }
+        val pass = when (val r = unwrapOrCreate(ALIAS_DB, IdentityDerivation.PASSPHRASE_BYTES)) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> return r
+        }
+        if (pass.all { it == 0.toByte() }) {
+            pass.wipe()
+            return AppResult.Failure("refusing zero SQLCipher passphrase")
+        }
+        cachedPassphrase = pass.copyOf()
+        return AppResult.Success(pass)
+    }
+
+    actual fun wipeSessionKeys() {
+        cachedPassphrase?.wipe()
+        cachedPassphrase = null
+    }
+
+    actual suspend fun rotateIdentity(): AppResult<Unit> {
+        wipeSessionKeys()
+        return try {
+            val store = loadOrCreateStore()
+            val password = masterPassword()
+            try {
+                store.deleteEntry(ALIAS_SEED)
+                persist(store, password)
+            } finally {
+                password.fill('\u0000')
+            }
+            SecureLog.i(TAG) { "identity rotated" }
+            AppResult.Success(Unit)
+        } catch (t: Throwable) {
+            AppResult.Failure("rotate failed", t)
+        }
+    }
+
+    companion object {
+        private const val TAG = "KeyManager"
+        private const val KEYSTORE_NAME = "keystore.p12"
+        private const val MASTER_NAME = "master.key"
+        private const val MASTER_BYTES = 32
+        private const val ALIAS_SEED = "identity_seed"
+        private const val ALIAS_DB = "db_passphrase"
+    }
+}

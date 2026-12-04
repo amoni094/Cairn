@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <color name="mesh_bg">#FF0B0F14</color>
+    <color name="mesh_surface">#FF141A22</color>
+    <color name="mesh_primary">#FF7CDEFF</color>
+    <color name="mesh_on_primary">#FF003544</color>
+    <color name="mesh_danger">#FFFF3B30</color>
+    <color name="mesh_ok">#FF32D74B</color>
+    <color name="mesh_warn">#FFFFD60A</color>
+    <color name="white">#FFFFFFFF</color>
+    <color name="black">#FF000000</color>
+</resources>

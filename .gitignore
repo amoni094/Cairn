@@ -1,0 +1,50 @@
+# Gradle
+.gradle/
+build/
+**/build/
+local.properties
+captures/
+.cxx/
+
+# IDE
+.idea/
+*.iml
+.project
+.classpath
+.settings/
+*.hprof
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Android
+*.apk
+*.aab
+*.ap_
+*.dex
+*.class
+bin/
+gen/
+out/
+release/
+debug/
+mapping.txt
+seeds.txt
+usage.txt
+
+# Native / secrets
+*.so
+*.jks
+*.keystore
+keystore.properties
+google-services.json
+
+# SQLCipher / keys — never commit
+*.db
+*.db-wal
+*.db-shm
+*.db-journal
+
+# Kotlin
+.kotlin/

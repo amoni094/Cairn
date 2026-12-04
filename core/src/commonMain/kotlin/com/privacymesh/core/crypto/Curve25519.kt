@@ -1,0 +1,174 @@
+package com.privacymesh.core.crypto
+
+import java.math.BigInteger
+import java.security.SecureRandom
+
+/**
+ * X25519 (RFC 7748) plus low-order / identity rejection on the u-coordinate.
+ * Software implementation for Phase 1; [NaclBridge] replaces this when
+ * libsodium is linked.
+ */
+internal object Curve25519 {
+    private val P: BigInteger = BigInteger.valueOf(2).pow(255).subtract(BigInteger.valueOf(19))
+    private val A24 = BigInteger.valueOf(121665)
+    private val BASE_U = BigInteger.valueOf(9)
+
+    // libsodium's small-order u-coordinates in little-endian (RFC 7748) byte order.
+    // Stored directly as LE bytes; no hex-reversal needed. The sharedSecret() all-zero
+    // check is a defence-in-depth backstop for any point we miss here.
+    private val LOW_ORDER: List<ByteArray> = listOf(
+        // 0: identity u=0
+        ByteArray(32),
+        // 1: u=1 (order 8 point)
+        ByteArray(32).also { it[0] = 1 },
+        // 2: order-8 point u=325606250916557431795983626356110631294008115727848805560023387167927233504 (LE)
+        byteArrayOf(
+            0xe0.toByte(), 0xeb.toByte(), 0x7a, 0x7c, 0x3b, 0x41, 0xb8.toByte(), 0xae.toByte(),
+            0x16, 0x56, 0xe3.toByte(), 0xfa.toByte(), 0xf1.toByte(), 0x9f.toByte(), 0xc4.toByte(), 0x6a,
+            0xda.toByte(), 0x09, 0x8d.toByte(), 0xeb.toByte(), 0x9c.toByte(), 0x32, 0xb1.toByte(), 0xfd.toByte(),
+            0x86.toByte(), 0x62, 0x05, 0x16, 0x5f, 0x49, 0xb8.toByte(), 0x00,
+        ),
+        // 3: order-8 point u=39382357235489614581723060781553021112529911719440698176882885853963445705313 (LE)
+        byteArrayOf(
+            0x5f, 0x9c.toByte(), 0x95.toByte(), 0xbc.toByte(), 0xa3.toByte(), 0x50, 0x8c.toByte(), 0x24,
+            0xb1.toByte(), 0xd0.toByte(), 0xb1.toByte(), 0x55, 0x9c.toByte(), 0x83.toByte(), 0xef.toByte(), 0x5b,
+            0x04, 0x44, 0x5c, 0xc4.toByte(), 0x58, 0x1c, 0x8e.toByte(), 0x86.toByte(),
+            0xd8.toByte(), 0x22, 0x4e, 0xdd.toByte(), 0xd0.toByte(), 0x9f.toByte(), 0x11, 0x57,
+        ),
+        // 4: p-1 LE: 0xec ff...ff 7f
+        ByteArray(32).also { it.fill(0xff.toByte()); it[0] = 0xec.toByte(); it[31] = 0x7f },
+        // 5: p LE: 0xed ff...ff 7f
+        ByteArray(32).also { it.fill(0xff.toByte()); it[0] = 0xed.toByte(); it[31] = 0x7f },
+        // 6: p+1 LE: 0xee ff...ff 7f
+        ByteArray(32).also { it.fill(0xff.toByte()); it[0] = 0xee.toByte(); it[31] = 0x7f },
+    )
+
+    fun generatePrivate(rng: SecureRandom = SecureRandom()): ByteArray {
+        val s = ByteArray(32)
+        rng.nextBytes(s)
+        clamp(s)
+        return s
+    }
+
+    fun publicFromPrivate(priv: ByteArray): ByteArray {
+        val clamped = priv.copyOf()
+        clamp(clamped)
+        return encodeU(mul(decodeScalar(clamped), BASE_U))
+    }
+
+    /**
+     * Shared secret. Returns null if [peerPublic] is identity/low-order or the
+     * product is the identity (all-zero).
+     */
+    fun sharedSecret(priv: ByteArray, peerPublic: ByteArray): ByteArray? {
+        if (peerPublic.size != 32) return null
+        if (isLowOrder(peerPublic)) return null
+        val clamped = priv.copyOf()
+        clamp(clamped)
+        val ss = encodeU(mul(decodeScalar(clamped), decodeU(peerPublic)))
+        clamped.fill(0)
+        if (ss.all { it == 0.toByte() }) return null
+        return ss
+    }
+
+    fun isLowOrder(u: ByteArray): Boolean {
+        if (u.size != 32) return true
+        val copy = u.copyOf()
+        copy[31] = (copy[31].toInt() and 0x7F).toByte()
+        for (bad in LOW_ORDER) {
+            var diff = 0
+            for (i in 0 until 32) {
+                diff = diff or (copy[i].toInt() xor bad[i].toInt())
+            }
+            if (diff == 0) return true
+        }
+        return false
+    }
+
+    /** Blind alpha: encode(u * blind_scalar). */
+    fun blind(alpha: ByteArray, blind32: ByteArray): ByteArray {
+        val b = blind32.copyOf()
+        clamp(b)
+        val out = encodeU(mul(decodeScalar(b), decodeU(alpha)))
+        b.fill(0)
+        return out
+    }
+
+    private fun clamp(s: ByteArray) {
+        s[0] = (s[0].toInt() and 248).toByte()
+        s[31] = (s[31].toInt() and 127).toByte()
+        s[31] = (s[31].toInt() or 64).toByte()
+    }
+
+    private fun decodeScalar(s: ByteArray): BigInteger = leToInt(s)
+
+    private fun decodeU(u: ByteArray): BigInteger {
+        val t = u.copyOf()
+        t[31] = (t[31].toInt() and 0x7F).toByte()
+        return leToInt(t).mod(P)
+    }
+
+    private fun encodeU(u: BigInteger): ByteArray {
+        val v = u.mod(P)
+        val out = ByteArray(32)
+        val bytes = v.toByteArray()
+        val src = if (bytes.size > 32) bytes.copyOfRange(bytes.size - 32, bytes.size) else bytes
+        for (i in src.indices) {
+            out[i] = src[src.size - 1 - i]
+        }
+        return out
+    }
+
+    private fun leToInt(b: ByteArray): BigInteger {
+        val rev = ByteArray(b.size + 1)
+        for (i in b.indices) rev[b.size - i] = b[i]
+        return BigInteger(rev)
+    }
+
+    private fun mul(k: BigInteger, u: BigInteger): BigInteger {
+        var x1 = u
+        var x2 = BigInteger.ONE
+        var z2 = BigInteger.ZERO
+        var x3 = u
+        var z3 = BigInteger.ONE
+        var swap = 0
+        for (t in 254 downTo 0) {
+            val kt = if (k.testBit(t)) 1 else 0
+            swap = swap xor kt
+            cswap(swap, x2, x3).let { x2 = it.first; x3 = it.second }
+            cswap(swap, z2, z3).let { z2 = it.first; z3 = it.second }
+            swap = kt
+            val a = x2.add(z2).mod(P)
+            val aa = a.multiply(a).mod(P)
+            val b = x2.subtract(z2).mod(P)
+            val bb = b.multiply(b).mod(P)
+            val e = aa.subtract(bb).mod(P)
+            val c = x3.add(z3).mod(P)
+            val d = x3.subtract(z3).mod(P)
+            val da = d.multiply(a).mod(P)
+            val cb = c.multiply(b).mod(P)
+            x3 = da.add(cb).mod(P).let { it.multiply(it).mod(P) }
+            z3 = x1.multiply(da.subtract(cb).mod(P).let { it.multiply(it).mod(P) }).mod(P)
+            x2 = aa.multiply(bb).mod(P)
+            z2 = e.multiply(aa.add(A24.multiply(e).mod(P)).mod(P)).mod(P)
+        }
+        cswap(swap, x2, x3).let { x2 = it.first; x3 = it.second }
+        cswap(swap, z2, z3).let { z2 = it.first; z3 = it.second }
+        return x2.multiply(z2.modInverse(P)).mod(P)
+    }
+
+    private fun cswap(swap: Int, a: BigInteger, b: BigInteger): Pair<BigInteger, BigInteger> {
+        if (swap == 0) return a to b
+        return b to a
+    }
+
+    private fun hexToLe(hex: String): ByteArray {
+        val h = hex.padStart(64, '0')
+        val out = ByteArray(32)
+        for (i in 0 until 32) {
+            val idx = h.length - 2 - i * 2
+            out[i] = h.substring(idx, idx + 2).toInt(16).toByte()
+        }
+        return out
+    }
+}

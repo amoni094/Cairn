@@ -1,0 +1,175 @@
+package com.privacymesh.core.network
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.Service
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.privacymesh.R
+import com.privacymesh.core.crypto.KeyManager
+import com.privacymesh.core.crypto.ReplayCache
+import com.privacymesh.core.db.AppDatabase
+import com.privacymesh.core.routing.RoutingProfile
+import com.privacymesh.core.util.SecureLog
+import dagger.hilt.android.AndroidEntryPoint
+import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+
+/**
+ * Mesh foreground service. Prefers [connectedDevice]; falls back to dataSync
+ * and handles the API 35 6-hour dataSync timeout plus API 34+ onTimeout.
+ */
+@AndroidEntryPoint
+class MeshDaemon : Service() {
+
+    @Inject lateinit var reticulum: ReticulumBridge
+    @Inject lateinit var bearers: BearerManager
+    @Inject lateinit var announces: AnnounceHandler
+    @Inject lateinit var keyManager: KeyManager
+    @Inject lateinit var database: AppDatabase
+    @Inject lateinit var preferences: MeshPreferences
+    @Inject lateinit var replayCache: ReplayCache
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var restartAttempt = 0
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureChannel()
+        startInForeground()
+        scope.launch { bootWithBackoff() }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startInForeground()
+        return START_STICKY
+    }
+
+    override fun onTimeout(startId: Int) {
+        SecureLog.w(TAG, "FGS onTimeout (API 34+); stopping")
+        stopSelf()
+    }
+
+    override fun onTimeout(startId: Int, fgsType: Int) {
+        SecureLog.w(TAG, "FGS onTimeout type=$fgsType")
+        if (Build.VERSION.SDK_INT >= 35 &&
+            fgsType == ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC
+        ) {
+            SecureLog.w(TAG, "dataSync 6h timeout on API 35")
+        }
+        stopSelf()
+    }
+
+    override fun onDestroy() {
+        runBlocking {
+            runCatching { bearers.stopAll() }
+            reticulum.shutdown()
+            database.wipeWal()
+            keyManager.wipeSessionKeys()
+        }
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private suspend fun bootWithBackoff() {
+        var delayMs = 1_000L
+        while (true) {
+            val started = runCatching {
+                reticulum.start()
+                replayCache.warmup()
+                bearers.startAll()
+                reticulum.announce()
+            }
+            if (started.isSuccess) {
+                restartAttempt = 0
+                updateNotification(preferences.profile())
+                return
+            }
+            restartAttempt += 1
+            SecureLog.w(TAG, "boot failed attempt=$restartAttempt; backing off")
+            delay(delayMs)
+            delayMs = (delayMs * 2).coerceAtMost(60_000L)
+        }
+    }
+
+    private fun startInForeground() {
+        val notification = buildNotification(preferences.cachedProfile)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                startForeground(
+                    NOTIF_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                )
+            } catch (_: Exception) {
+                startForeground(
+                    NOTIF_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIF_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+            )
+        } else {
+            startForeground(NOTIF_ID, notification)
+        }
+    }
+
+    private fun updateNotification(profile: RoutingProfile) {
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        nm.notify(NOTIF_ID, buildNotification(profile))
+    }
+
+    private fun buildNotification(profile: RoutingProfile): Notification {
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mesh)
+            .setContentTitle(getString(R.string.notification_mesh_title))
+            .setContentText(getString(R.string.notification_mesh_text, profile.displayName))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
+        nm.createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notification_channel_mesh),
+                NotificationManager.IMPORTANCE_LOW,
+            ),
+        )
+    }
+
+    companion object {
+        private const val TAG = "MeshDaemon"
+        private const val CHANNEL_ID = "mesh_daemon"
+        private const val NOTIF_ID = 7
+
+        fun start(context: Context) {
+            val intent = Intent(context, MeshDaemon::class.java)
+            ContextCompat.startForegroundService(context, intent)
+        }
+    }
+}

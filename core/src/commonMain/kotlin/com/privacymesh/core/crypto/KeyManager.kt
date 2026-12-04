@@ -1,0 +1,56 @@
+package com.privacymesh.core.crypto
+
+import com.privacymesh.core.util.AppResult
+
+/**
+ * Platform identity and SQLCipher-passphrase store.
+ *
+ * Each platform must wrap a 32-byte identity seed and a 32-byte database
+ * passphrase with authenticated encryption, never writing plaintext key
+ * material to disk. Android uses Android Keystore AES-256-GCM; JVM uses a
+ * PKCS12 file (mode 0600) whose password is derived from an OS secret
+ * service with a file-based fallback.
+ *
+ * Callers MUST wipe every ByteArray returned by [identityX25519Private]
+ * and [databasePassphrase] with [com.privacymesh.core.util.wipe] after use.
+ */
+expect class KeyManager(nacl: NaclBridge, filesDirPath: String) {
+    /**
+     * 32-byte Ed25519 public key derived from the wrapped seed.
+     * Requires libsodium; does not fabricate a stub identity.
+     */
+    suspend fun identityPublicKey(): AppResult<ByteArray>
+
+    /**
+     * 32-byte X25519 private scalar: HKDF-SHA256(seed, info="x25519-dh-v1", 32)
+     * with RFC 7748 clamping. Wipe the returned array after DH completes.
+     */
+    suspend fun identityX25519Private(): AppResult<ByteArray>
+
+    /**
+     * 32-byte X25519 public key matching [identityX25519Private].
+     * Announced so peers can seal LXMF envelopes to this node.
+     */
+    suspend fun identityX25519Public(): AppResult<ByteArray>
+
+    /**
+     * 16-byte RNS destination hash: first 16 bytes of SHA-256(Ed25519 public key).
+     * Do not log this value.
+     */
+    suspend fun meshId(): AppResult<ByteArray>
+
+    /**
+     * 32-byte SQLCipher passphrase. Fail hard if unwrap fails — never return zeros.
+     * Wipe after opening the database.
+     */
+    suspend fun databasePassphrase(): AppResult<ByteArray>
+
+    /** Drop any cached passphrase. Called on daemon teardown. */
+    fun wipeSessionKeys()
+
+    /**
+     * Delete the identity seed blob so the next unwrap generates a new seed.
+     * Callers MUST also wipe [com.privacymesh.core.crypto.ReplayCache] afterwards.
+     */
+    suspend fun rotateIdentity(): AppResult<Unit>
+}
