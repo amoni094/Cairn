@@ -125,6 +125,7 @@ class DesktopDaemon(
         reticulum.shutdown()
         withContext(NonCancellable) { keys.wipeSessionKeys() }
         scope?.cancel()
+        loopProbeDispatcher.stop()
         scope = null
     }
 

@@ -15,6 +15,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -36,7 +37,12 @@ class LoopProbeDispatcher @Inject constructor(
     private val preferences: MeshPreferences,
 ) {
     private val rng = SecureRandom()
-    private val timeoutScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var timeoutScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+
+    fun stop() {
+        timeoutScope.cancel()
+        timeoutScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    }
 
     suspend fun runForever() {
         while (true) {

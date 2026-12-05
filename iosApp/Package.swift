@@ -11,7 +11,10 @@ let package = Package(
     targets: [
         .target(
             name: "PrivacyMeshCore",
-            path: "Sources/PrivacyMeshCore"
+            path: "Sources/PrivacyMeshCore",
+            linkerSettings: [
+                .linkedLibrary("sqlite3"),
+            ]
         ),
         .target(
             name: "PrivacyMeshTunnel",

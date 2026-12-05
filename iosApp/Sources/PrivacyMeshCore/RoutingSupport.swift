@@ -129,8 +129,19 @@ final class MixCapableTracker {
 }
 
 enum PathSelector {
-    static func select(mixes: [PeerInfo], count: Int = SphinxLayer.hops) -> [PeerInfo]? {
-        let shuffled = mixes.shuffled()
+    /// MAX_PRIVACY requires 3 distinct mix nodes. If unavailable, frames are dropped rather than leaked in cleartext.
+    static func select(mixes: [PeerInfo], profile: RoutingProfile, count: Int = SphinxLayer.hops) -> [PeerInfo]? {
+        var seen = Set<Data>()
+        var unique: [PeerInfo] = []
+        unique.reserveCapacity(mixes.count)
+        for peer in mixes where seen.insert(peer.meshId).inserted {
+            unique.append(peer)
+        }
+        let shuffled = unique.shuffled()
+        if profile == .maxPrivacy {
+            guard shuffled.count >= count else { return nil }
+            return Array(shuffled.prefix(count))
+        }
         if shuffled.count >= count { return Array(shuffled.prefix(count)) }
         if shuffled.isEmpty { return nil }
         return (0..<count).map { shuffled[$0 % shuffled.count] }

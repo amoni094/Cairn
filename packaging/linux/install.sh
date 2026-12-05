@@ -4,10 +4,25 @@ SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 # Install the app
 echo "Installing PrivacyMesh..."
-cp "$SCRIPT_DIR/../bin/privacymesh" /usr/local/bin/privacymesh 2>/dev/null || true
+if [ ! -f "$SCRIPT_DIR/../bin/privacymesh" ]; then
+    echo "ERROR: privacymesh binary not found at $SCRIPT_DIR/../bin/privacymesh"
+    echo "Download a release package from https://github.com/privacymesh/privacy-mesh-kmp/releases"
+    exit 1
+fi
+cp "$SCRIPT_DIR/../bin/privacymesh" /usr/local/bin/privacymesh
 
 # Build and install TUN helper (requires gcc)
 if command -v gcc &>/dev/null; then
+    # SECURITY NOTE: tun-helper.c is compiled and installed setuid root.
+    # Verify the source matches the upstream release before running this script.
+    # SHA256 of tun-helper.c: (computed at release time and listed in CHECKSUMS.txt)
+    echo "WARNING: Building setuid TUN helper from source. Verify tun-helper.c integrity before proceeding."
+    echo "See CHECKSUMS.txt for expected SHA256 of tun-helper.c"
+    TUN_HELPER_SHA=$(sha256sum "$SCRIPT_DIR/tun-helper.c" | awk '{print $1}')
+    echo "tun-helper.c SHA256: $TUN_HELPER_SHA"
+    echo "Verify this matches the value in CHECKSUMS.txt before continuing."
+    read -r -p "Continue? [y/N] " confirm
+    if [[ ! $confirm =~ ^[Yy]$ ]]; then echo "Aborted."; exit 1; fi
     echo "Building TUN helper..."
     gcc -O2 -o /usr/local/bin/privacymesh-tun-helper "$SCRIPT_DIR/tun-helper.c"
     chown root:root /usr/local/bin/privacymesh-tun-helper

@@ -28,6 +28,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 return
             }
             let daemon = MeshDaemon()
+            daemon.replay.warmup()
             daemon.onTunWrite = { [weak self] ipv4 in
                 let pkt = NEPacket(data: ipv4, protocolFamily: sa_family_t(AF_INET))
                 self?.packetFlow.writePacketObjects([pkt])

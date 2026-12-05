@@ -88,16 +88,21 @@ class MeshDaemon : Service() {
     override fun onDestroy() {
         runBlocking(Dispatchers.IO) {
             val finished = withTimeoutOrNull(WIPE_TIMEOUT_MS) {
-                runCatching { bearers.stopAll() }
-                reticulum.shutdown()
-                database.wipeWal()
-                keyManager.wipeSessionKeys()
+                try {
+                    runCatching { bearers.stopAll() }
+                    reticulum.shutdown()
+                    database.wipeWal()
+                    keyManager.wipeSessionKeys()
+                } catch (_: Exception) {
+                    SecureLog.w(TAG, "wipe error on destroy")
+                }
             }
             if (finished == null) {
                 SecureLog.w(TAG, "wipe timed out after ${WIPE_TIMEOUT_MS}ms; continuing")
             }
         }
         scope.cancel()
+        loopProbeDispatcher.stop()
         super.onDestroy()
     }
 

@@ -1,5 +1,6 @@
 import CryptoKit
 import Foundation
+import os.log
 import Security
 #if SWIFT_PACKAGE
 import PrivacyMeshCore
@@ -29,9 +30,11 @@ final class MeshDaemon {
     private var probeTimer: DispatchSourceTimer?
     private let queue = DispatchQueue(label: "com.privacymesh.daemon", qos: .utility)
     private var sessionCounter: UInt32 = 1
+    private let log = OSLog(subsystem: "com.privacymesh.ios.tunnel", category: "daemon")
 
     func start(profile: RoutingProfile) {
         self.profile = profile
+        replay.warmup()
         running = true
         identitySeed = IdentityStore.loadOrCreateSeed()
         x25519Private = IdentityStore.x25519Private(fromSeed: identitySeed)
@@ -80,15 +83,20 @@ final class MeshDaemon {
 
     private func sendFrame(_ frame: Data) {
         if profile.usesSphinx {
-            guard let mixes = PathSelector.select(mixes: tracker.mixSet()), mixes.count == SphinxLayer.hops else {
-                sendOnBearers(frame)
+            // MAX_PRIVACY requires 3 distinct mix nodes. If unavailable, frames are dropped rather than leaked in cleartext.
+            guard let mixes = PathSelector.select(mixes: tracker.mixSet(), profile: profile),
+                  mixes.count == SphinxLayer.hops else {
+                os_log(.debug, log: log, "MAX_PRIVACY sphinx select failed; dropping frame")
                 return
             }
             let hops = mixes.map {
                 SphinxLayer.MixHop(publicKey: $0.mixPublicKey, destinationHash: $0.meshId, delayBucket: profile.sampleDelayBucket())
             }
             let routed = SphinxLayer.remapHops(hops, lastDest: meshId)
-            guard let wire = SphinxLayer.wrap(payload: frame, path: routed) else { return }
+            guard let wire = SphinxLayer.wrap(payload: frame, path: routed) else {
+                os_log(.debug, log: log, "MAX_PRIVACY sphinx wrap failed; dropping frame")
+                return
+            }
             sendOnBearers(wire, firstHopOnly: true)
         } else {
             sendOnBearers(frame)
@@ -206,7 +214,7 @@ final class MeshDaemon {
         guard running, profile.usesCoverTraffic else { return }
         let mixes = tracker.mixSet()
         guard !mixes.isEmpty else { return }
-        let chosen = PathSelector.select(mixes: mixes) ?? []
+        let chosen = PathSelector.select(mixes: mixes, profile: profile) ?? []
         guard chosen.count == SphinxLayer.hops else { return }
         let hops = chosen.map {
             SphinxLayer.MixHop(publicKey: $0.mixPublicKey, destinationHash: $0.meshId)
@@ -234,7 +242,7 @@ final class MeshDaemon {
     private func tickProbe() {
         probes.expireStale()
         guard running, profile == .maxPrivacy else { return }
-        guard let mixes = PathSelector.select(mixes: tracker.mixSet()), mixes.count == SphinxLayer.hops else { return }
+        guard let mixes = PathSelector.select(mixes: tracker.mixSet(), profile: profile), mixes.count == SphinxLayer.hops else { return }
         let encoded = LoopProbeTracker.encode(hopMeshIds: mixes.map { $0.meshId })
         let hops = mixes.map {
             SphinxLayer.MixHop(publicKey: $0.mixPublicKey, destinationHash: $0.meshId)

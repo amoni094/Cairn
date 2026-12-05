@@ -43,6 +43,12 @@ jobs:
       - name: Build signed release APK
         run: ./gradlew :androidApp:assembleRelease
 
+      - name: Clean up signing secrets
+        if: always()
+        run: |
+          rm -f release.keystore keystore.properties
+          echo "Signing secrets removed"
+
       - name: Stage APK
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
