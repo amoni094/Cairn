@@ -37,7 +37,9 @@ fun interface MeshLocalDelivery {
  * hopsFromExit <= 1 is the exit mix and forwards the inner plaintext (TUN/LXMF),
  * never a re-encoded Sphinx packet. Relays (hopsFromExit > 1) forward the remaining onion.
  *
- * Exit-mix delivery is a 208-byte inner, not a 448-byte onion. [handle] demuxes
+ * Exit-mix delivery is a [SphinxLayer.PAYLOAD_LEN]-byte inner, not a
+ * [SphinxLayer.WIRE_LEN]-byte onion. Relays forward encode(peeled.packet),
+ * which includes the next hop's payload tag at INNER_LEN. [handle] demuxes
  * non-[SphinxLayer.WIRE_LEN] buffers as forwarded inner before [SphinxLayer.decode].
  *
  * Peel DH uses [NaclBridge.curve25519DH] inside [SphinxLayer] when libsodium is loaded.
@@ -133,7 +135,8 @@ class InboundPacketHandler(
      * Exit-mix forwarded inner (not an onion layer): TUN frame, LXMF envelope,
      * or loop-probe ACK. Unknown prefixes are dropped at DEBUG.
      */
-    private suspend fun deliverInner(payload: ByteArray) {
+    internal suspend fun deliverInner(payload: ByteArray) {
+        if (isCover(payload)) return
         if (LoopProbeDispatcher.isProbe(payload)) {
             val nonceEnd = LoopProbeDispatcher.NONCE_OFFSET + LoopProbeDispatcher.NONCE_LEN
             if (payload.size < nonceEnd) return
@@ -169,10 +172,17 @@ class InboundPacketHandler(
         const val TUNNEL_FRAME_MAGIC_LEN: Int = 2
         val TUNNEL_FRAME_MAGIC_0: Byte = 0xC0.toByte()
         val TUNNEL_FRAME_MAGIC_1: Byte = 0xDE.toByte()
+        /** Cover-traffic inner prefix 0xDEAD — dropped with no log. */
+        val COVER_MAGIC_0: Byte = 0xDE.toByte()
+        val COVER_MAGIC_1: Byte = 0xAD.toByte()
+
+        fun isCover(payload: ByteArray): Boolean =
+            payload.size >= 2 && payload[0] == COVER_MAGIC_0 && payload[1] == COVER_MAGIC_1
 
         /** True for Sphinx wire or a forwarded inner that [handle] can ingest. */
         fun isOnionOrInner(raw: ByteArray): Boolean {
             if (raw.size == SphinxLayer.WIRE_LEN) return true
+            if (isCover(raw)) return true
             if (LoopProbeDispatcher.isProbe(raw)) return true
             if (raw.size >= TUNNEL_FRAME_MAGIC_LEN &&
                 raw[0] == TUNNEL_FRAME_MAGIC_0 &&

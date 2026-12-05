@@ -13,6 +13,12 @@ actual object SecureLog {
         }
     }
 
+    actual fun t(tag: String, message: () -> String) {
+        if (Log.isLoggable(tag, Log.VERBOSE)) {
+            Log.v(tag, message())
+        }
+    }
+
     actual fun i(tag: String, message: () -> String) {
         if (Log.isLoggable(tag, Log.INFO)) {
             Log.i(tag, message())

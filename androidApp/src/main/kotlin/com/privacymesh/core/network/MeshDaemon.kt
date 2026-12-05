@@ -50,6 +50,7 @@ class MeshDaemon : Service() {
     @Inject lateinit var inbound: InboundPacketHandler
     @Inject lateinit var draftQueue: DraftQueue
     @Inject lateinit var loopProbeDispatcher: LoopProbeDispatcher
+    @Inject lateinit var coverTraffic: CoverTrafficEmitter
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var restartAttempt = 0
@@ -123,11 +124,7 @@ class MeshDaemon : Service() {
                 scope.launch { loopProbeDispatcher.runForever() }
                 val profile = preferences.profile()
                 if (profile.usesCoverTraffic) {
-                    // TODO: cover traffic emitter — required for mix anonymity against GPA; see Loopix paper § 4.3
-                    SecureLog.w(
-                        TAG,
-                        "WARNING: cover traffic not implemented; MAX_PRIVACY does not defend against global passive adversary",
-                    )
+                    scope.launch { coverTraffic.runForever() }
                 }
                 return
             }

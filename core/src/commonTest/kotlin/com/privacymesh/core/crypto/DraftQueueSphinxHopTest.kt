@@ -4,6 +4,7 @@ import com.privacymesh.core.messaging.DraftQueue
 import com.privacymesh.core.util.AppResult
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 class DraftQueueSphinxHopTest {
@@ -48,5 +49,29 @@ class DraftQueueSphinxHopTest {
             packet = hop.packet
         }
         assertTrue(packet.payload.copyOf("hop dest".encodeToByteArray().size).contentEquals("hop dest".encodeToByteArray()))
+    }
+
+    @Test
+    fun `wrap then peel round-trips after NaclBridge hop0 DH`() {
+        val nacl = NaclBridge()
+        val layer = SphinxLayer(nacl)
+        val privs = List(SphinxLayer.HOPS) { Curve25519.generatePrivate() }
+        val hops = privs.mapIndexed { i, priv ->
+            SphinxLayer.MixHop(
+                publicKey = Curve25519.publicFromPrivate(priv),
+                destinationHash = ByteArray(SphinxLayer.DEST_LEN) { (i + 1).toByte() },
+            )
+        }
+        val inner = "nacl wrap".encodeToByteArray()
+        val wrapped = layer.wrap(hops, inner)
+        assertTrue(wrapped is AppResult.Success)
+        var packet = (wrapped as AppResult.Success).value
+        assertEquals(SphinxLayer.WIRE_LEN, layer.encode(packet).size)
+        for (i in privs.indices) {
+            val peeled = layer.processHop(privs[i], packet)
+            assertTrue(peeled is AppResult.Success, "peel failed at hop $i: $peeled")
+            packet = (peeled as AppResult.Success).value.packet
+        }
+        assertTrue(packet.payload.copyOf(inner.size).contentEquals(inner))
     }
 }

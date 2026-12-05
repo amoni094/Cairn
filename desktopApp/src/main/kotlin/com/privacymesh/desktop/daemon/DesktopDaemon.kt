@@ -6,6 +6,7 @@ import com.privacymesh.core.messaging.DraftQueue
 import com.privacymesh.core.routing.LoopProbeDispatcher
 import com.privacymesh.core.network.AnnounceHandler
 import com.privacymesh.core.network.BearerManager
+import com.privacymesh.core.network.CoverTrafficEmitter
 import com.privacymesh.core.network.InboundPacketHandler
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.ReticulumBridge
@@ -38,6 +39,7 @@ class DesktopDaemon(
     private val inbound: InboundPacketHandler,
     private val draftQueue: DraftQueue,
     private val loopProbeDispatcher: LoopProbeDispatcher,
+    private val coverTraffic: CoverTrafficEmitter,
     private val preferences: MeshPreferences,
     private val bootstrapClient: BootstrapClient? = null,
 ) {
@@ -89,11 +91,7 @@ class DesktopDaemon(
                     SecureLog.i(TAG) { "desktop daemon running" }
                 }
                 if (preferences.profile().usesCoverTraffic) {
-                    // TODO: cover traffic emitter — required for mix anonymity against GPA; see Loopix paper § 4.3
-                    SecureLog.w(
-                        TAG,
-                        "WARNING: cover traffic not implemented; MAX_PRIVACY does not defend against global passive adversary",
-                    )
+                    started.launch { coverTraffic.runForever() }
                 }
                 return
             }

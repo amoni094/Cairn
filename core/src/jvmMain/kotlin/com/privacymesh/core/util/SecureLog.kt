@@ -15,6 +15,12 @@ actual object SecureLog {
         }
     }
 
+    actual fun t(tag: String, message: () -> String) {
+        if (logger.isTraceEnabled) {
+            logger.trace("{} {}", tag, message())
+        }
+    }
+
     actual fun i(tag: String, message: () -> String) {
         if (logger.isInfoEnabled) {
             logger.info("{} {}", tag, message())

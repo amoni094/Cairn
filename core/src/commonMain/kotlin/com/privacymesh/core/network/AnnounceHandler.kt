@@ -9,6 +9,7 @@ import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.NaclBridge
 import com.privacymesh.core.db.dao.ConversationDao
 import com.privacymesh.core.db.dao.PeerDao
+import com.privacymesh.core.db.entities.ConversationEntity
 import com.privacymesh.core.db.entities.PeerEntity
 import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.util.AppResult
@@ -84,15 +85,28 @@ class AnnounceHandler @Inject constructor(
                 lastSeen = parsed.lastSeenMs,
             ),
         )
-        conversationDao.byPeer(parsed.meshId)?.let { existing ->
-            val signPk = parsed.signPublicKey ?: return@let
-            val identityX = nacl.ed25519PkToX25519(signPk) ?: return@let
-            val existingKey = existing.peerX25519PublicKey
-            if (existingKey == null) {
-                conversationDao.update(existing.copy(peerX25519PublicKey = identityX))
-            } else if (!existingKey.contentEquals(identityX)) {
-                val meshHex = parsed.meshId.joinToString("") { "%02x".format(it) }
-                SecureLog.w(TAG, "meshId key mismatch: ignoring announce pubkey change for $meshHex")
+        val signPk = parsed.signPublicKey
+        val pin = signPk?.let { nacl.ed25519PkToX25519(it) }
+        if (pin != null) {
+            val existing = conversationDao.byPeer(parsed.meshId)
+            if (existing == null) {
+                val now = System.currentTimeMillis()
+                conversationDao.upsert(
+                    ConversationEntity(
+                        peerMeshId = parsed.meshId,
+                        displayName = parsed.meshId.take(8).joinToString("") { "%02x".format(it) },
+                        lastMessageTime = now,
+                        peerX25519PublicKey = pin,
+                    ),
+                )
+            } else {
+                val existingKey = existing.peerX25519PublicKey
+                if (existingKey == null) {
+                    conversationDao.update(existing.copy(peerX25519PublicKey = pin))
+                } else if (!existingKey.contentEquals(pin)) {
+                    val meshHex = parsed.meshId.joinToString("") { "%02x".format(it) }
+                    SecureLog.w(TAG, "meshId key mismatch: ignoring announce pubkey change for $meshHex")
+                }
             }
         }
         SecureLog.d(TAG) {

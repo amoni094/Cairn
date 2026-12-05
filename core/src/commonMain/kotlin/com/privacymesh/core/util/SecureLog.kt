@@ -11,6 +11,8 @@ package com.privacymesh.core.util
 expect object SecureLog {
     /** Debug; implementations must not evaluate [message] when debug logging is off. */
     fun d(tag: String, message: () -> String)
+    /** Trace; implementations must not evaluate [message] when trace logging is off. */
+    fun t(tag: String, message: () -> String)
     /** Info; implementations must not evaluate [message] when info logging is off. */
     fun i(tag: String, message: () -> String)
     /** Warning. [message] must not contain secrets or mesh IDs. */

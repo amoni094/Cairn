@@ -94,8 +94,12 @@ class SphinxLayer @Inject constructor(
                 // For hop i>0: priv is an accumulated scalar = ephemeral * b0 * ... * b_{i-1} (mod l),
                 // already incorporating clamped blinding factors. Do NOT re-clamp or the relationship
                 // X25519(priv_acc, hop_pub) == X25519(hop_priv, alpha_i) would break.
+                // Hop 0 scalar is RFC-clamped ephemeral — libsodium crypto_scalarmult
+                // (and software sharedSecret) re-clamp idempotently. Hops i>0 use an
+                // accumulated scalar; re-clamping would break peel, so never nacl there.
                 val ss = if (i == 0) {
-                    Curve25519.sharedSecret(priv, hops[i].publicKey)
+                    if (nacl.isAvailable) nacl.curve25519DH(priv, hops[i].publicKey)
+                    else Curve25519.sharedSecret(priv, hops[i].publicKey)
                 } else {
                     Curve25519.sharedSecretAccumulated(priv, hops[i].publicKey)
                 } ?: return AppResult.Failure("X25519 rejected mix public key")
