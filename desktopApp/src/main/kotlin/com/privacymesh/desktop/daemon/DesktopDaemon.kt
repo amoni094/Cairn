@@ -14,6 +14,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 /**
  * JVM background mesh loop. Not an Android Service; lifetime is the Compose
@@ -28,9 +30,10 @@ class DesktopDaemon(
     private val inbound: InboundPacketHandler,
 ) {
     private var scope: CoroutineScope? = null
+    private val lifecycle = Mutex()
 
-    suspend fun start() {
-        if (scope != null) return
+    suspend fun start() = lifecycle.withLock {
+        if (scope != null) return@withLock
         val started = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope = started
         reticulum.start()
@@ -54,7 +57,7 @@ class DesktopDaemon(
         }
     }
 
-    suspend fun stop() {
+    suspend fun stop() = lifecycle.withLock {
         bearers.stopAll()
         reticulum.shutdown()
         keys.wipeSessionKeys()

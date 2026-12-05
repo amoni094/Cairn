@@ -27,6 +27,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.NonCancellable
 
 /**
  * Mesh foreground service. Prefers [connectedDevice]; falls back to dataSync
@@ -78,7 +79,7 @@ class MeshDaemon : Service() {
 
     override fun onDestroy() {
         val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        cleanup.launch {
+        cleanup.launch(NonCancellable) {
             try {
                 runCatching { bearers.stopAll() }
                 reticulum.shutdown()

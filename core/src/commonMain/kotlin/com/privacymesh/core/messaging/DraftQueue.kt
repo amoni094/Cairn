@@ -46,28 +46,31 @@ class DraftQueue @Inject constructor(
             val profile = draft.profileOverride ?: preferences.profile()
             val meshId = keys.meshId().getOrNull()
                 ?: return@withLock AppResult.Failure("No mesh identity")
-            // TODO: resolve the peer's X25519 public key from ConversationManager/PeerDao.
-            // For Phase 1, the sender's seed is used as a private scalar and the
-            // recipient's announced mixPublicKey is used as the peer public key.
-            // Both must be real 32-byte X25519 values — zeros are rejected by sharedSecret().
-            val conversation = conversations.get(draft.conversationId)
-                ?: return@withLock AppResult.Failure("Conversation not found")
-            val peerPublicKey = conversation.peerX25519PublicKey
-                ?: return@withLock AppResult.Failure("Peer X25519 public key unknown; cannot seal envelope")
-            val senderPrivate = keys.identityX25519Private().getOrNull()
-                ?: return@withLock AppResult.Failure("Local X25519 private key unavailable")
-            val sealed = envelope.seal(
-                recipientPublic = peerPublicKey,
-                senderPrivate = senderPrivate,
-                plaintext = draft.plaintext,
-            )
-            senderPrivate.fill(0)
-            if (sealed is AppResult.Failure) return@withLock sealed
-            val wire = envelope.encode((sealed as AppResult.Success).value)
-            val id = messages.insertOutbound(draft.conversationId, wire, meshId, profile)
-            conversations.touch(draft.conversationId, draft.profileOverride)
-            trySend(id, profile, wire)
-            AppResult.Success(id)
+            try {
+                val conversation = conversations.get(draft.conversationId)
+                    ?: return@withLock AppResult.Failure("Conversation not found")
+                val peerPublicKey = conversation.peerX25519PublicKey
+                    ?: return@withLock AppResult.Failure("Peer X25519 public key unknown; cannot seal envelope")
+                val senderPrivate = keys.identityX25519Private().getOrNull()
+                    ?: return@withLock AppResult.Failure("Local X25519 private key unavailable")
+                try {
+                    val sealed = envelope.seal(
+                        recipientPublic = peerPublicKey,
+                        senderPrivate = senderPrivate,
+                        plaintext = draft.plaintext,
+                    )
+                    if (sealed is AppResult.Failure) return@withLock sealed
+                    val wire = envelope.encode((sealed as AppResult.Success).value)
+                    val id = messages.insertOutbound(draft.conversationId, wire, meshId, profile)
+                    conversations.touch(draft.conversationId, draft.profileOverride)
+                    trySend(id, profile, wire)
+                    AppResult.Success(id)
+                } finally {
+                    senderPrivate.fill(0)
+                }
+            } finally {
+                meshId.fill(0)
+            }
         }
     }
 

@@ -45,19 +45,24 @@ class NaclBridge @Inject constructor() {
         require(seed.size == 32)
         val pk = ByteArray(32)
         val sk = ByteArray(64)
-        val n = native
-        if (n != null) {
-            val rc = n.crypto_sign_ed25519_seed_keypair(pk, sk, seed)
-            if (rc == 0) return pk to sk
+        try {
+            val n = native
+            if (n != null) {
+                val rc = n.crypto_sign_ed25519_seed_keypair(pk, sk, seed)
+                if (rc == 0) {
+                    val outPk = pk.copyOf()
+                    return outPk to sk.copyOf()
+                }
+            }
+            error(
+                "libsodium (libsodium.so) is required for Ed25519 identity generation. " +
+                    "Phase 1 ships with the native library in jniLibs/. " +
+                    "If you are running in a simulator without the .so, see SPEC.md §12 on stub mode.",
+            )
+        } finally {
+            pk.fill(0)
+            sk.fill(0)
         }
-        // libsodium is required for real Ed25519; refuse to generate a fake identity.
-        // Phase 1: throw at startup if sodium is absent so the user sees a clear error
-        // rather than silently operating with a broken identity key.
-        error(
-            "libsodium (libsodium.so) is required for Ed25519 identity generation. " +
-                "Phase 1 ships with the native library in jniLibs/. " +
-                "If you are running in a simulator without the .so, see SPEC.md §12 on stub mode."
-        )
     }
 
     fun x25519(priv: ByteArray, peer: ByteArray): ByteArray? {

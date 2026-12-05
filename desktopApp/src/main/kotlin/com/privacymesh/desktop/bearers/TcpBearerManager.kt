@@ -21,6 +21,8 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 
 /**
@@ -43,37 +45,42 @@ class TcpBearerManager(
     private var server: ServerSocket? = null
     private var multicast: MulticastSocket? = null
     @Volatile private var inbound: ((ByteArray) -> Unit)? = null
+    private val lifecycle = Mutex()
 
     override fun attachInbound(handler: (ByteArray) -> Unit) {
         inbound = handler
     }
 
     override suspend fun start() = withContext(Dispatchers.IO) {
-        if (scope != null) return@withContext
-        val started = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        scope = started
-        val ss = ServerSocket()
-        ss.soTimeout = SO_TIMEOUT_MS
-        ss.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), port))
-        server = ss
-        val ms = MulticastSocket(MDNS_PORT)
-        ms.soTimeout = SO_TIMEOUT_MS
-        ms.joinGroup(InetAddress.getByName(MDNS_GROUP))
-        multicast = ms
-        _isUp.value = true
-        started.launch { acceptLoop(ss) }
-        started.launch { multicastLoop(ms) }
-        SecureLog.i(TAG) { "TCP LAN bearer listening" }
+        lifecycle.withLock {
+            if (scope != null) return@withLock
+            val started = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+            scope = started
+            val ss = ServerSocket()
+            ss.soTimeout = SO_TIMEOUT_MS
+            ss.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), port))
+            server = ss
+            val ms = MulticastSocket(MDNS_PORT)
+            ms.soTimeout = SO_TIMEOUT_MS
+            ms.joinGroup(InetAddress.getByName(MDNS_GROUP))
+            multicast = ms
+            _isUp.value = true
+            started.launch { acceptLoop(ss) }
+            started.launch { multicastLoop(ms) }
+            SecureLog.i(TAG) { "TCP LAN bearer listening" }
+        }
     }
 
     override suspend fun stop() = withContext(Dispatchers.IO) {
-        scope?.cancel()
-        scope = null
-        runCatching { server?.close() }
-        runCatching { multicast?.close() }
-        server = null
-        multicast = null
-        _isUp.value = false
+        lifecycle.withLock {
+            scope?.cancel()
+            scope = null
+            runCatching { server?.close() }
+            runCatching { multicast?.close() }
+            server = null
+            multicast = null
+            _isUp.value = false
+        }
     }
 
     override suspend fun send(destination: ByteArray, payload: ByteArray): Boolean =

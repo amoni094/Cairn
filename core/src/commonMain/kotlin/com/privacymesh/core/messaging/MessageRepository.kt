@@ -26,8 +26,8 @@ class MessageRepository @Inject constructor(
         messageDao.insert(
             MessageEntity(
                 conversationId = conversationId,
-                content = sealedContent,
-                senderMeshId = senderMeshId,
+                content = sealedContent.copyOf(),
+                senderMeshId = senderMeshId.copyOf(),
                 timestamp = System.currentTimeMillis(),
                 status = STATUS_QUEUED,
                 routingProfile = profile,
