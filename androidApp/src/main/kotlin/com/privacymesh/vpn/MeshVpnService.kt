@@ -1,0 +1,263 @@
+package com.privacymesh.vpn
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.Context
+import android.content.Intent
+import android.content.pm.ServiceInfo
+import android.net.VpnService
+import android.os.Build
+import android.os.ParcelFileDescriptor
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import com.privacymesh.R
+import com.privacymesh.core.network.BearerManager
+import com.privacymesh.core.network.MeshPreferences
+import com.privacymesh.core.routing.RoutingProfile
+import com.privacymesh.core.util.SecureLog
+import com.privacymesh.tunnel.MeshTunnelEngine
+import com.privacymesh.tunnel.TunWriter
+import dagger.hilt.android.AndroidEntryPoint
+import java.io.FileInputStream
+import java.io.FileOutputStream
+import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+
+/**
+ * System [VpnService] that intercepts device IPv4 traffic and feeds it to
+ * [MeshTunnelEngine]. Bearer sockets stay on the physical path; this
+ * process is excluded from the tunnel via [Builder.addDisallowedApplication].
+ */
+@AndroidEntryPoint
+class MeshVpnService : VpnService() {
+
+    @Inject lateinit var bearers: BearerManager
+    @Inject lateinit var preferences: MeshPreferences
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    // TODO Wave 3: inject RoutingProfile from MeshPreferences / Hilt instead of BALANCED.
+    private val engine = MeshTunnelEngine(scope, RoutingProfile.BALANCED)
+    private var tunFd: ParcelFileDescriptor? = null
+    private var pumpJob: Job? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        ensureChannel()
+        startInForeground()
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startInForeground()
+        when (intent?.action) {
+            ACTION_STOP -> {
+                tearDown(VpnState.DISCONNECTED)
+                stopSelf()
+            }
+            ACTION_START, null -> startTunnelIfNeeded()
+        }
+        return START_STICKY
+    }
+
+    override fun onRevoke() {
+        SecureLog.w(TAG, "VPN revoked by system")
+        tearDown(VpnState.DISCONNECTED)
+        stopSelf()
+        super.onRevoke()
+    }
+
+    override fun onDestroy() {
+        tearDown(VpnState.DISCONNECTED)
+        scope.cancel()
+        super.onDestroy()
+    }
+
+    private fun startTunnelIfNeeded() {
+        if (tunFd != null) return
+        VpnStateStore.write(this, VpnState.CONNECTING)
+        val prepared = prepare(this)
+        if (prepared != null) {
+            SecureLog.w(TAG, "VPN not prepared; launching permission flow")
+            VpnStateStore.write(this, VpnState.PERMISSION_REQUIRED)
+            val permission = Intent(this, VpnPermissionActivity::class.java)
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+            startActivity(permission)
+            stopSelf()
+            return
+        }
+        val pfd = runCatching { buildTun() }.getOrNull()
+        if (pfd == null) {
+            SecureLog.w(TAG, "establish() returned null")
+            VpnStateStore.write(this, VpnState.DISCONNECTED)
+            stopSelf()
+            return
+        }
+        tunFd = pfd
+        pumpJob = scope.launch { runPumps(pfd) }
+        VpnStateStore.write(this, VpnState.CONNECTED)
+        updateNotification(preferences.cachedProfile)
+        bearers.refresh()
+    }
+
+    private fun buildTun(): ParcelFileDescriptor? {
+        val builder = Builder()
+            .addAddress(TUN_ADDRESS, TUN_PREFIX_LEN)
+            .addRoute(ROUTE_ALL, ROUTE_ALL_PREFIX)
+            .addDnsServer(DNS_ADDRESS)
+            .setMtu(MTU)
+            .setSession(SESSION_NAME)
+            .setBlocking(false)
+        runCatching { builder.addDisallowedApplication(packageName) }
+        return builder.establish()
+    }
+
+    private suspend fun runPumps(pfd: ParcelFileDescriptor) {
+        val input = FileInputStream(pfd.fileDescriptor)
+        val output = FileOutputStream(pfd.fileDescriptor)
+        engine.tunWriter = TunWriter { pkt ->
+            withContext(Dispatchers.IO) {
+                output.write(pkt)
+                output.flush()
+            }
+        }
+        engine.onFrameReady = { frame ->
+            // TODO Wave 3: PathSelector exit hop + Sphinx wrap before bearer send.
+            bearers.sendOnAll(TUNNEL_BROADCAST_DEST, frame)
+        }
+        try {
+            tunReader(input)
+        } finally {
+            engine.onFrameReady = null
+            engine.tunWriter = null
+            runCatching { input.close() }
+            runCatching { output.close() }
+        }
+    }
+
+    private suspend fun tunReader(input: FileInputStream) {
+        val buffer = ByteArray(READ_BUFFER_SIZE)
+        withContext(Dispatchers.IO) {
+            while (isActive) {
+                val n = runCatching { input.read(buffer) }.getOrElse { -1 }
+                when {
+                    n < 0 -> break
+                    n == 0 -> delay(NON_BLOCKING_IDLE_MS)
+                    else -> engine.ingestFromTun(buffer.copyOf(n))
+                }
+            }
+        }
+    }
+
+    private fun tearDown(state: VpnState) {
+        pumpJob?.cancel()
+        pumpJob = null
+        engine.onFrameReady = null
+        engine.tunWriter = null
+        runCatching { tunFd?.close() }
+        tunFd = null
+        VpnStateStore.write(this, state)
+    }
+
+    private fun startInForeground() {
+        val notification = buildNotification(preferences.cachedProfile)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            try {
+                startForeground(
+                    NOTIF_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+                )
+            } catch (_: Exception) {
+                startForeground(
+                    NOTIF_ID,
+                    notification,
+                    ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC,
+                )
+            }
+        } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.Q) {
+            startForeground(
+                NOTIF_ID,
+                notification,
+                ServiceInfo.FOREGROUND_SERVICE_TYPE_CONNECTED_DEVICE,
+            )
+        } else {
+            startForeground(NOTIF_ID, notification)
+        }
+    }
+
+    private fun updateNotification(profile: RoutingProfile) {
+        notificationManager().notify(NOTIF_ID, buildNotification(profile))
+    }
+
+    private fun buildNotification(profile: RoutingProfile): Notification {
+        return NotificationCompat.Builder(this, CHANNEL_ID)
+            .setSmallIcon(R.drawable.ic_mesh)
+            .setContentTitle(getString(R.string.notification_vpn_title))
+            .setContentText(getString(R.string.notification_vpn_text, profile.displayName))
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setCategory(NotificationCompat.CATEGORY_SERVICE)
+            .setForegroundServiceBehavior(NotificationCompat.FOREGROUND_SERVICE_IMMEDIATE)
+            .build()
+    }
+
+    private fun ensureChannel() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+        notificationManager().createNotificationChannel(
+            NotificationChannel(
+                CHANNEL_ID,
+                getString(R.string.notification_channel_vpn),
+                NotificationManager.IMPORTANCE_LOW,
+            ),
+        )
+    }
+
+    private fun notificationManager(): NotificationManager =
+        checkNotNull(getSystemService(NotificationManager::class.java))
+
+    companion object {
+        private const val TAG = "MeshVpnService"
+        private const val CHANNEL_ID = "mesh_vpn"
+        private const val NOTIF_ID = 13
+        private const val TUN_ADDRESS = "10.13.37.2"
+        private const val TUN_PREFIX_LEN = 24
+        private const val ROUTE_ALL = "0.0.0.0"
+        private const val ROUTE_ALL_PREFIX = 0
+        private const val DNS_ADDRESS = "10.13.37.1"
+        private const val MTU = 1500
+        private const val SESSION_NAME = "PrivacyMesh"
+        private const val READ_BUFFER_SIZE = 32767
+        private const val NON_BLOCKING_IDLE_MS = 10L
+        /** 16-byte mesh-id placeholder until PathSelector supplies an exit. */
+        private val TUNNEL_BROADCAST_DEST = ByteArray(16)
+
+        const val ACTION_START = "com.privacymesh.vpn.START"
+        const val ACTION_STOP = "com.privacymesh.vpn.STOP"
+
+        fun start(context: Context) {
+            val prepare = prepare(context)
+            if (prepare != null) {
+                VpnStateStore.write(context, VpnState.PERMISSION_REQUIRED)
+                val permission = Intent(context, VpnPermissionActivity::class.java)
+                    .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                context.startActivity(permission)
+                return
+            }
+            val intent = Intent(context, MeshVpnService::class.java).setAction(ACTION_START)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun stop(context: Context) {
+            val intent = Intent(context, MeshVpnService::class.java).setAction(ACTION_STOP)
+            context.startService(intent)
+        }
+    }
+}

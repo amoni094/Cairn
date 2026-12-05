@@ -60,6 +60,7 @@ android {
 
 dependencies {
     implementation(project(":core"))
+    implementation(project(":tunnelCore"))
 
     val composeBom = platform(libs.androidx.compose.bom)
     implementation(composeBom)

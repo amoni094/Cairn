@@ -26,8 +26,12 @@ import com.privacymesh.desktop.bearers.TcpBearerManager
 import com.privacymesh.desktop.bearers.TorBearerManager
 import com.privacymesh.desktop.daemon.DesktopDaemon
 import com.privacymesh.desktop.prefs.FileMeshPreferences
+import com.privacymesh.desktop.tun.DesktopTunnelConfig
+import com.privacymesh.desktop.tun.DesktopTunnelManager
 import java.io.File
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.runBlocking
 import org.koin.dsl.module
 
@@ -68,6 +72,13 @@ object DesktopModule {
         single { BearerManager(listOf(get<TcpBearerManager>(), get<TorBearerManager>())) }
         single { InboundPacketHandler(get(), get(), get(), get()) }
         single { DesktopDaemon(get(), get(), get(), get(), get(), get()) }
+        single {
+            DesktopTunnelManager(
+                config = DesktopTunnelConfig(),
+                daemon = get(),
+                scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            )
+        }
     }
 
     /**

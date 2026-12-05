@@ -12,7 +12,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.Window
 import com.privacymesh.core.routing.PathSelector
 import com.privacymesh.core.routing.RouteProposal
-import com.privacymesh.desktop.daemon.DesktopDaemon
+import com.privacymesh.core.util.AppResult
+import com.privacymesh.desktop.tun.DesktopTunnelManager
 import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 
@@ -23,27 +24,34 @@ import org.koin.core.context.GlobalContext
 @Composable
 fun App(onClose: () -> Unit) {
     val koin = GlobalContext.get()
-    val daemon = remember { koin.get<DesktopDaemon>() }
+    val tunnelManager = remember { koin.get<DesktopTunnelManager>() }
     val pathSelector = remember { koin.get<PathSelector>() }
     val scope = rememberCoroutineScope()
     var screen by remember { mutableStateOf<DesktopScreen>(DesktopScreen.Home) }
     var pendingProposal by remember { mutableStateOf<RouteProposal?>(null) }
+    var tunnelStatus by remember { mutableStateOf(TunnelStatus.STOPPED) }
 
     LaunchedEffect(Unit) {
-        daemon.start()
+        // TODO Wave 3: MeshTunnelEngine.ingestFromTun + PathSelector/Sphinx/bearer send.
+        tunnelManager.onTunPacket = { _ -> }
+        tunnelStatus = TunnelStatus.STARTING
+        when (val result = tunnelManager.start()) {
+            is AppResult.Success -> tunnelStatus = TunnelStatus.RUNNING
+            is AppResult.Failure -> tunnelStatus = TunnelStatus.ERROR
+        }
     }
     LaunchedEffect(pathSelector) {
         pathSelector.routeProposalFlow.collect { pendingProposal = it }
     }
     DisposableEffect(Unit) {
         onDispose {
-            scope.launch { daemon.stop() }
+            scope.launch { tunnelManager.stop() }
         }
     }
 
     Window(
         onCloseRequest = {
-            scope.launch { daemon.stop() }
+            scope.launch { tunnelManager.stop() }
             onClose()
         },
         title = "Privacy Mesh",
@@ -53,6 +61,23 @@ fun App(onClose: () -> Unit) {
                 is DesktopScreen.Home -> HomeScreen(
                     onOpenConversation = { id -> screen = DesktopScreen.Conversation(id) },
                     onOpenSettings = { screen = DesktopScreen.Settings },
+                    tunnelStatus = tunnelStatus,
+                    tunnelConfig = tunnelManager.config,
+                    onStartTunnel = {
+                        scope.launch {
+                            tunnelStatus = TunnelStatus.STARTING
+                            when (val result = tunnelManager.start()) {
+                                is AppResult.Success -> tunnelStatus = TunnelStatus.RUNNING
+                                is AppResult.Failure -> tunnelStatus = TunnelStatus.ERROR
+                            }
+                        }
+                    },
+                    onStopTunnel = {
+                        scope.launch {
+                            tunnelManager.stop()
+                            tunnelStatus = TunnelStatus.STOPPED
+                        }
+                    },
                 )
                 is DesktopScreen.Conversation -> ConversationScreen(
                     conversationId = current.conversationId,

@@ -45,4 +45,17 @@
     <string name="error_no_path">No diverse mix path yet. Message is queued; it will not flush over a weak path.</string>
     <string name="error_no_exit">No INTERNET_CAPABLE node found. Retrying every 5 minutes. You will be notified after 15 minutes.</string>
     <string name="wan_unlinkability_gap">Internet fallback offers end-to-end confidentiality, not third-party unlinkability. Your ISP can see the WAN hop.</string>
+    <string name="vpn_title">VPN</string>
+    <string name="vpn_connect">Connect</string>
+    <string name="vpn_disconnect">Disconnect</string>
+    <string name="vpn_grant_permission">Grant VPN permission</string>
+    <string name="vpn_profile_label">Profile: %1$s</string>
+    <string name="vpn_state_disconnected">Disconnected</string>
+    <string name="vpn_state_connecting">Connecting</string>
+    <string name="vpn_state_connected">Connected</string>
+    <string name="vpn_state_permission">VPN permission required</string>
+    <string name="vpn_permission_denied">VPN permission was not granted</string>
+    <string name="notification_channel_vpn">Mesh VPN</string>
+    <string name="notification_vpn_title">PrivacyMesh VPN</string>
+    <string name="notification_vpn_text">Tunnel up · %1$s</string>
 </resources>

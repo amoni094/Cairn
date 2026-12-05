@@ -1,0 +1,275 @@
+package com.privacymesh.desktop.tun
+
+import com.sun.jna.Library
+import com.sun.jna.Native
+import com.sun.jna.Structure
+import java.net.InetAddress
+
+/**
+ * OS-specific TUN allocator for the JVM desktop app.
+ *
+ * This module is JVM-only, so platform variants are a sealed hierarchy rather
+ * than Kotlin `expect`/`actual`. [forCurrentOs] picks the implementation.
+ */
+sealed class PlatformTun {
+
+    /**
+     * Allocate (or attach to) a TUN interface.
+     *
+     * @param name requested interface name (`pmesh0`, `utun0`, …)
+     * @param address IPv4 address to assign (best-effort; may require root)
+     * @param prefixLen CIDR prefix for [address]
+     * @param mtu interface MTU
+     * @return a live handle, or [TunHandle.fd] of `-1` on failure
+     */
+    abstract fun open(name: String, address: String, prefixLen: Int, mtu: Int): TunHandle
+
+    /**
+     * Release [handle]'s file descriptor. Safe to call with a failed handle.
+     */
+    abstract fun close(handle: TunHandle)
+
+    companion object {
+        /**
+         * @return the TUN backend for `os.name` (Windows is a Phase-2 stub)
+         */
+        fun forCurrentOs(): PlatformTun {
+            val os = System.getProperty("os.name").orEmpty().lowercase()
+            return when {
+                os.contains("linux") -> LinuxTun
+                os.contains("mac") || os.contains("darwin") -> MacosTun
+                else -> WindowsTun
+            }
+        }
+    }
+}
+
+/**
+ * Native TUN descriptor plus the kernel-assigned interface name.
+ *
+ * @property fd OS file descriptor; `-1` means the open failed or is a stub
+ * @property name interface name (`pmesh0`, `utun3`, `stub`, `error`)
+ */
+data class TunHandle(val fd: Int, val name: String)
+
+/**
+ * Linux `/dev/net/tun` allocator using JNA `ioctl(TUNSETIFF)`.
+ */
+object LinuxTun : PlatformTun() {
+
+    /** libc bindings used to allocate and configure the TUN device. */
+    interface LibC : Library {
+        fun open(path: String, flags: Int): Int
+        fun ioctl(fd: Int, request: Long, vararg args: Any?): Int
+        fun close(fd: Int): Int
+        fun socket(domain: Int, type: Int, protocol: Int): Int
+    }
+
+    private val libc: LibC by lazy { Native.load("c", LibC::class.java) }
+
+    override fun open(name: String, address: String, prefixLen: Int, mtu: Int): TunHandle {
+        val fd = libc.open(DEV_NET_TUN, O_RDWR)
+        if (fd < 0) {
+            println("LinuxTun: open $DEV_NET_TUN failed (need root and tun kernel module)")
+            return TunHandle(-1, "error")
+        }
+        val ifreq = IfReq()
+        val rawName = name.encodeToByteArray()
+        val n = minOf(rawName.size, IFNAMSIZ - 1)
+        rawName.copyInto(ifreq.ifrName, endIndex = n)
+        ifreq.setFlags((IFF_TUN or IFF_NO_PI).toShort())
+        ifreq.write()
+        val rc = libc.ioctl(fd, TUNSETIFF, ifreq)
+        ifreq.read()
+        if (rc < 0) {
+            println("LinuxTun: TUNSETIFF failed for $name")
+            libc.close(fd)
+            return TunHandle(-1, "error")
+        }
+        val assigned = ifreq.nameString().ifEmpty { name }
+        configureIface(assigned, address, prefixLen, mtu)
+        return TunHandle(fd, assigned)
+    }
+
+    override fun close(handle: TunHandle) {
+        if (handle.fd >= 0) libc.close(handle.fd)
+    }
+
+    /**
+     * Best-effort IPv4/MTU/UP via a datagram socket. Failures are logged;
+     * the TUN fd remains usable so the caller can configure it out of band.
+     */
+    private fun configureIface(ifName: String, address: String, prefixLen: Int, mtu: Int) {
+        val sock = libc.socket(AF_INET, SOCK_DGRAM, 0)
+        if (sock < 0) {
+            println("LinuxTun: socket() for iface config failed")
+            return
+        }
+        try {
+            runCatching { setAddress(sock, ifName, address) }
+                .onFailure { println("LinuxTun: SIOCSIFADDR failed: ${it.message}") }
+            runCatching { setNetmask(sock, ifName, prefixLen) }
+                .onFailure { println("LinuxTun: SIOCSIFNETMASK failed: ${it.message}") }
+            runCatching { setMtu(sock, ifName, mtu) }
+                .onFailure { println("LinuxTun: SIOCSIFMTU failed: ${it.message}") }
+            runCatching { bringUp(sock, ifName) }
+                .onFailure { println("LinuxTun: SIOCSIFFLAGS failed: ${it.message}") }
+        } finally {
+            libc.close(sock)
+        }
+    }
+
+    private fun setAddress(sock: Int, ifName: String, address: String) {
+        val req = IfReq.named(ifName)
+        req.setSockaddrIn(InetAddress.getByName(address).address)
+        req.write()
+        if (libc.ioctl(sock, SIOCSIFADDR, req) < 0) {
+            println("LinuxTun: SIOCSIFADDR ioctl returned error")
+        }
+    }
+
+    private fun setNetmask(sock: Int, ifName: String, prefixLen: Int) {
+        val bits = prefixLen.coerceIn(0, 32)
+        val mask = if (bits == 0) 0 else -1 shl (32 - bits)
+        val bytes = byteArrayOf(
+            ((mask ushr 24) and 0xff).toByte(),
+            ((mask ushr 16) and 0xff).toByte(),
+            ((mask ushr 8) and 0xff).toByte(),
+            (mask and 0xff).toByte(),
+        )
+        val req = IfReq.named(ifName)
+        req.setSockaddrIn(bytes)
+        req.write()
+        if (libc.ioctl(sock, SIOCSIFNETMASK, req) < 0) {
+            println("LinuxTun: SIOCSIFNETMASK ioctl returned error")
+        }
+    }
+
+    private fun setMtu(sock: Int, ifName: String, mtu: Int) {
+        val req = IfReq.named(ifName)
+        req.setIntValue(mtu)
+        req.write()
+        if (libc.ioctl(sock, SIOCSIFMTU, req) < 0) {
+            println("LinuxTun: SIOCSIFMTU ioctl returned error")
+        }
+    }
+
+    private fun bringUp(sock: Int, ifName: String) {
+        val get = IfReq.named(ifName)
+        get.write()
+        libc.ioctl(sock, SIOCGIFFLAGS, get)
+        get.read()
+        val flags = (get.flags().toInt() and 0xffff) or IFF_UP or IFF_RUNNING
+        val set = IfReq.named(ifName)
+        set.setFlags(flags.toShort())
+        set.write()
+        if (libc.ioctl(sock, SIOCSIFFLAGS, set) < 0) {
+            println("LinuxTun: SIOCSIFFLAGS ioctl returned error")
+        }
+    }
+
+    /**
+     * `struct ifreq` — 16-byte name plus 24-byte union (40 bytes on amd64).
+     */
+    @Structure.FieldOrder("ifrName", "ifrIfru")
+    class IfReq : Structure() {
+        @JvmField var ifrName: ByteArray = ByteArray(IFNAMSIZ)
+        @JvmField var ifrIfru: ByteArray = ByteArray(IFRU_LEN)
+
+        /** Null-terminated interface name currently in [ifrName]. */
+        fun nameString(): String {
+            val end = ifrName.indexOf(0).let { if (it < 0) ifrName.size else it }
+            return ifrName.decodeToString(0, end)
+        }
+
+        /** `ifr_flags` as a host-endian short. */
+        fun flags(): Short = readShort(0)
+
+        /** Write `ifr_flags`. */
+        fun setFlags(value: Short) {
+            writeShort(0, value)
+        }
+
+        /** Write `ifr_mtu` / `ifr_ivalue`. */
+        fun setIntValue(value: Int) {
+            ifrIfru[0] = (value and 0xff).toByte()
+            ifrIfru[1] = ((value ushr 8) and 0xff).toByte()
+            ifrIfru[2] = ((value ushr 16) and 0xff).toByte()
+            ifrIfru[3] = ((value ushr 24) and 0xff).toByte()
+        }
+
+        /** Fill the union with `sockaddr_in` for [ipv4] (network-order 4 bytes). */
+        fun setSockaddrIn(ipv4: ByteArray) {
+            writeShort(0, AF_INET.toShort())
+            ifrIfru[2] = 0
+            ifrIfru[3] = 0
+            ipv4.copyInto(ifrIfru, destinationOffset = 4, endIndex = 4)
+        }
+
+        private fun readShort(offset: Int): Short {
+            val lo = ifrIfru[offset].toInt() and 0xff
+            val hi = ifrIfru[offset + 1].toInt() and 0xff
+            return ((hi shl 8) or lo).toShort()
+        }
+
+        private fun writeShort(offset: Int, value: Short) {
+            val v = value.toInt()
+            ifrIfru[offset] = (v and 0xff).toByte()
+            ifrIfru[offset + 1] = ((v ushr 8) and 0xff).toByte()
+        }
+
+        companion object {
+            /** [IfReq] with [ifName] already copied into `ifr_name`. */
+            fun named(ifName: String): IfReq {
+                val req = IfReq()
+                val raw = ifName.encodeToByteArray()
+                raw.copyInto(req.ifrName, endIndex = minOf(raw.size, IFNAMSIZ - 1))
+                return req
+            }
+        }
+    }
+
+    private const val DEV_NET_TUN = "/dev/net/tun"
+    private const val TUNSETIFF = 0x400454caL
+    private const val IFF_TUN = 0x0001
+    private const val IFF_NO_PI = 0x1000
+    private const val IFF_UP = 0x1
+    private const val IFF_RUNNING = 0x40
+    private const val IFNAMSIZ = 16
+    private const val IFRU_LEN = 24
+    private const val O_RDWR = 2
+    private const val AF_INET = 2
+    private const val SOCK_DGRAM = 2
+    private const val SIOCSIFADDR = 0x8916L
+    private const val SIOCSIFNETMASK = 0x891cL
+    private const val SIOCSIFMTU = 0x8922L
+    private const val SIOCSIFFLAGS = 0x8914L
+    private const val SIOCGIFFLAGS = 0x8913L
+}
+
+/**
+ * POSIX `read`/`write` on a raw fd. JNA [Native.read]/[Native.write] operate on
+ * [com.sun.jna.Pointer] buffers, not file descriptors.
+ */
+internal object PosixLibC {
+    interface Lib : Library {
+        fun read(fd: Int, buf: ByteArray, count: Int): Int
+        fun write(fd: Int, buf: ByteArray, count: Int): Int
+    }
+
+    val INSTANCE: Lib by lazy { Native.load("c", Lib::class.java) }
+}
+
+/**
+ * Windows backend. Wintun JNI is Phase 2; this always returns a dead handle.
+ */
+object WindowsTun : PlatformTun() {
+    override fun open(name: String, address: String, prefixLen: Int, mtu: Int): TunHandle {
+        println("WindowsTun: Wintun JNI is Phase 2; returning stub handle for $name")
+        return TunHandle(-1, "stub")
+    }
+
+    override fun close(handle: TunHandle) {
+        // stub — no native fd
+    }
+}

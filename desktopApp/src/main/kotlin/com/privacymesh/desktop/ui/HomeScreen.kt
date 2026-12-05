@@ -16,18 +16,29 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.privacymesh.core.messaging.ConversationManager
+import com.privacymesh.desktop.tun.DesktopTunnelConfig
 import org.koin.core.context.GlobalContext
 
 @Composable
 fun HomeScreen(
     onOpenConversation: (Long) -> Unit,
     onOpenSettings: () -> Unit,
+    tunnelStatus: TunnelStatus,
+    tunnelConfig: DesktopTunnelConfig,
+    onStartTunnel: () -> Unit,
+    onStopTunnel: () -> Unit,
 ) {
     val conversations = remember { GlobalContext.get().get<ConversationManager>() }
     val list by conversations.observeAll().collectAsState(initial = emptyList())
 
     Column(Modifier.fillMaxSize()) {
         TopAppBar(title = { Text("Conversations") })
+        TunnelStatusPanel(
+            status = tunnelStatus,
+            config = tunnelConfig,
+            onStart = onStartTunnel,
+            onStop = onStopTunnel,
+        )
         Button(onClick = onOpenSettings, modifier = Modifier.padding(8.dp)) {
             Text("Settings")
         }
