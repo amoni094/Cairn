@@ -20,6 +20,7 @@
 		A10000000000000000000016 /* ReplayCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000016 /* ReplayCache.swift */; };
 		A10000000000000000000017 /* RoutingSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000017 /* RoutingSupport.swift */; };
 		A10000000000000000000018 /* SphinxLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000018 /* SphinxLayer.swift */; };
+		A10000000000000000000019 /* BleReassembly.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000019 /* BleReassembly.swift */; };
 		A10000000000000000000030 /* AnnounceHandler.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000010 /* AnnounceHandler.swift */; };
 		A10000000000000000000031 /* ChaCha20.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000011 /* ChaCha20.swift */; };
 		A10000000000000000000032 /* Curve25519Helper.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000012 /* Curve25519Helper.swift */; };
@@ -29,6 +30,7 @@
 		A10000000000000000000036 /* ReplayCache.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000016 /* ReplayCache.swift */; };
 		A10000000000000000000037 /* RoutingSupport.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000017 /* RoutingSupport.swift */; };
 		A10000000000000000000038 /* SphinxLayer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000018 /* SphinxLayer.swift */; };
+		A10000000000000000000039 /* BleReassembly.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000019 /* BleReassembly.swift */; };
 		A10000000000000000000040 /* BleBearer.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000040 /* BleBearer.swift */; };
 		A10000000000000000000041 /* MeshDaemon.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000041 /* MeshDaemon.swift */; };
 		A10000000000000000000042 /* PacketTunnelProvider.swift in Sources */ = {isa = PBXBuildFile; fileRef = B10000000000000000000042 /* PacketTunnelProvider.swift */; };
@@ -77,6 +79,7 @@
 		B10000000000000000000016 /* ReplayCache.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = ReplayCache.swift; sourceTree = "<group>"; };
 		B10000000000000000000017 /* RoutingSupport.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = RoutingSupport.swift; sourceTree = "<group>"; };
 		B10000000000000000000018 /* SphinxLayer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = SphinxLayer.swift; sourceTree = "<group>"; };
+		B10000000000000000000019 /* BleReassembly.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleReassembly.swift; sourceTree = "<group>"; };
 		B10000000000000000000040 /* BleBearer.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = BleBearer.swift; sourceTree = "<group>"; };
 		B10000000000000000000041 /* MeshDaemon.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = MeshDaemon.swift; sourceTree = "<group>"; };
 		B10000000000000000000042 /* PacketTunnelProvider.swift */ = {isa = PBXFileReference; lastKnownFileType = sourcecode.swift; path = PacketTunnelProvider.swift; sourceTree = "<group>"; };
@@ -146,6 +149,7 @@
 				B10000000000000000000016 /* ReplayCache.swift */,
 				B10000000000000000000017 /* RoutingSupport.swift */,
 				B10000000000000000000018 /* SphinxLayer.swift */,
+				B10000000000000000000019 /* BleReassembly.swift */,
 			);
 			name = PrivacyMeshCore;
 			path = Sources/PrivacyMeshCore;
@@ -288,6 +292,7 @@
 				A10000000000000000000016 /* ReplayCache.swift in Sources */,
 				A10000000000000000000017 /* RoutingSupport.swift in Sources */,
 				A10000000000000000000018 /* SphinxLayer.swift in Sources */,
+				A10000000000000000000019 /* BleReassembly.swift in Sources */,
 			);
 			runOnlyForDeploymentPostprocessing = 0;
 		};
@@ -304,6 +309,7 @@
 				A10000000000000000000036 /* ReplayCache.swift in Sources */,
 				A10000000000000000000037 /* RoutingSupport.swift in Sources */,
 				A10000000000000000000038 /* SphinxLayer.swift in Sources */,
+				A10000000000000000000039 /* BleReassembly.swift in Sources */,
 				A10000000000000000000040 /* BleBearer.swift in Sources */,
 				A10000000000000000000041 /* MeshDaemon.swift in Sources */,
 				A10000000000000000000042 /* PacketTunnelProvider.swift in Sources */,

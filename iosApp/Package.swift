@@ -31,7 +31,10 @@ let package = Package(
         .testTarget(
             name: "PrivacyMeshCoreTests",
             dependencies: ["PrivacyMeshCore"],
-            path: "Tests/PrivacyMeshCoreTests"
+            path: "Tests/PrivacyMeshCoreTests",
+            linkerSettings: [
+                .linkedLibrary("sqlite3"),
+            ]
         ),
     ]
 )

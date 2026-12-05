@@ -73,7 +73,7 @@ final class AnnounceHandler {
             lock.lock()
             if let existing = tofu[hex], !Curve25519Helper.constantTimeEquals(existing, pin) {
                 lock.unlock()
-                return parsed
+                return nil
             }
             if tofu[hex] == nil {
                 tofu[hex] = pin

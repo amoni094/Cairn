@@ -38,34 +38,21 @@ final class BleBearer: NSObject {
     }()
 
     /// Fragment header: 1 magic 0xF1 + 2-byte BE msgId + 2-byte BE total + 2-byte BE offset + payload.
-    static let fragMagic: UInt8 = 0xF1
-    static let fragHeader = 7
-    static let maxPacket = 4096
-    static let maxInflightPerPeer = 4
-    static let reassemblyTimeout: TimeInterval = 5
-    static let defaultMtu = 180
-
-    private struct ReassemblyKey: Hashable {
-        let peer: UUID
-        let msgId: UInt16
-    }
-
-    private struct Slot {
-        let expected: Int
-        var buf: Data
-        var received: Int
-        let timeout: DispatchWorkItem
-    }
+    static let fragMagic: UInt8 = BleReassembly.fragMagic
+    static let fragHeader = BleReassembly.fragHeader
+    static let maxPacket = BleReassembly.maxPacket
+    static let maxInflightPerPeer = BleReassembly.maxInflightPerPeer
+    static let reassemblyTimeout: TimeInterval = BleReassembly.reassemblyTimeout
+    static let defaultMtu = BleReassembly.defaultMtu
 
     var onPacket: ((Data) -> Void)?
+    private let assembler = BleReassembly()
     private var peripheralManager: CBPeripheralManager?
     private var centralManager: CBCentralManager?
     private var packetCharacteristic: CBMutableCharacteristic?
     private var connectedPeripherals: [UUID: CBPeripheral] = [:]
     private var writeChars: [UUID: CBCharacteristic] = [:]
     private var writeMtus: [UUID: Int] = [:]
-    private var reassembly: [ReassemblyKey: Slot] = [:]
-    private var inflightOrder: [UUID: [UInt16]] = [:]
     private var nextMsgId: UInt16 = 0
     private var started = false
     private var advertising = false
@@ -92,7 +79,7 @@ final class BleBearer: NSObject {
         connectedPeripherals.removeAll()
         writeChars.removeAll()
         writeMtus.removeAll()
-        discardAllReassembly()
+        assembler.discardAll()
         advertising = false
     }
 
@@ -125,93 +112,20 @@ final class BleBearer: NSObject {
     }
 
     func fragment(_ packet: Data, mtu: Int, msgId: UInt16) -> [Data] {
-        let payload = max(1, mtu - Self.fragHeader)
-        var out: [Data] = []
-        var offset = 0
-        while offset < packet.count {
-            let n = min(payload, packet.count - offset)
-            var chunk = Data(count: Self.fragHeader + n)
-            chunk[0] = Self.fragMagic
-            chunk[1] = UInt8((msgId >> 8) & 0xff)
-            chunk[2] = UInt8(msgId & 0xff)
-            let total = packet.count
-            chunk[3] = UInt8((total >> 8) & 0xff)
-            chunk[4] = UInt8(total & 0xff)
-            chunk[5] = UInt8((offset >> 8) & 0xff)
-            chunk[6] = UInt8(offset & 0xff)
-            chunk.replaceSubrange(Self.fragHeader..<(Self.fragHeader + n), with: packet.subdata(in: offset..<(offset + n)))
-            out.append(chunk)
-            offset += n
-        }
-        return out
+        BleReassembly.fragment(packet, mtu: mtu, msgId: msgId)
     }
 
     private func ingestFragment(_ data: Data, from id: UUID) {
-        guard data.count >= Self.fragHeader, data[0] == Self.fragMagic else {
-            if data.count == SphinxLayer.wireLen { onPacket?(data) }
-            return
-        }
-        let msgId = (UInt16(data[1]) << 8) | UInt16(data[2])
-        let total = (Int(data[3]) << 8) | Int(data[4])
-        let offset = (Int(data[5]) << 8) | Int(data[6])
-        let piece = data.dropFirst(Self.fragHeader)
-        guard total > 0, total <= Self.maxPacket, offset + piece.count <= total else { return }
-
-        let key = ReassemblyKey(peer: id, msgId: msgId)
-        if reassembly[key] == nil {
-            var order = inflightOrder[id] ?? []
-            while order.count >= Self.maxInflightPerPeer {
-                let oldest = order.removeFirst()
-                discard(ReassemblyKey(peer: id, msgId: oldest))
-            }
-            let timeout = DispatchWorkItem { [weak self] in
-                guard let self else { return }
-                os_log("ble reassembly timeout peer=%{public}@ msgId=%u", log: self.log, type: .debug, id.uuidString, msgId)
-                self.discard(key)
-            }
-            reassembly[key] = Slot(expected: total, buf: Data(count: total), received: 0, timeout: timeout)
-            order.append(msgId)
-            inflightOrder[id] = order
-            bleQueue.asyncAfter(deadline: .now() + Self.reassemblyTimeout, execute: timeout)
-        }
-        guard var slot = reassembly[key], slot.expected == total, offset + piece.count <= slot.expected else { return }
-        slot.buf.replaceSubrange(offset..<(offset + piece.count), with: piece)
-        slot.received += piece.count
-        reassembly[key] = slot
-        if slot.received >= slot.expected {
-            let assembled = slot.buf
-            let expected = slot.expected
-            discard(key)
-            guard assembled.count == expected else { return }
+        if let assembled = assembler.ingest(data, from: id) {
             onPacket?(assembled)
         }
-    }
-
-    private func discard(_ key: ReassemblyKey) {
-        if let slot = reassembly.removeValue(forKey: key) {
-            slot.timeout.cancel()
+        bleQueue.asyncAfter(deadline: .now() + Self.reassemblyTimeout) { [weak self] in
+            self?.assembler.expireStale()
         }
-        if var order = inflightOrder[key.peer] {
-            order.removeAll { $0 == key.msgId }
-            if order.isEmpty {
-                inflightOrder.removeValue(forKey: key.peer)
-            } else {
-                inflightOrder[key.peer] = order
-            }
-        }
-    }
-
-    private func discardAllReassembly() {
-        reassembly.values.forEach { $0.timeout.cancel() }
-        reassembly.removeAll()
-        inflightOrder.removeAll()
     }
 
     private func discardPeer(_ id: UUID) {
-        let ids = inflightOrder[id] ?? []
-        for msgId in ids {
-            discard(ReassemblyKey(peer: id, msgId: msgId))
-        }
+        assembler.discardPeer(id)
     }
 }
 
