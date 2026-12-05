@@ -2,6 +2,7 @@ package com.privacymesh.desktop.tun
 
 import com.sun.jna.Library
 import com.sun.jna.Native
+import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.WString
@@ -391,7 +392,7 @@ object WindowsTun : PlatformTun() {
      *    the code source, or in `compose.application.resources.dir`, leave JNA's
      *    default search alone.
      * 2. Otherwise copy resource `win32-x86-64/wintun.dll` to
-     *    `%TEMP%/privacymesh-wintun/` and [Native.addSearchPath]. Empty
+     *    `%TEMP%/privacymesh-wintun/` and [NativeLibrary.addSearchPath]. Empty
      *    placeholders are skipped so a missing real DLL still fails closed.
      */
     private fun resolveWintunSearchPath() {
@@ -417,17 +418,15 @@ object WindowsTun : PlatformTun() {
 
         val resource = WindowsTun::class.java.classLoader
             .getResourceAsStream("win32-x86-64/wintun.dll") ?: return
-        resource.use { input ->
-            val bytes = input.readBytes()
-            if (bytes.isEmpty()) return
-            val destDir = File(System.getProperty("java.io.tmpdir"), "privacymesh-wintun")
-            destDir.mkdirs()
-            val dest = File(destDir, dllName)
-            if (!dest.isFile || dest.length() != bytes.size.toLong()) {
-                dest.writeBytes(bytes)
-            }
-            Native.addSearchPath("wintun", destDir.absolutePath)
+        val bytes = resource.use { stream -> stream.readBytes() }
+        if (bytes.isEmpty()) return
+        val destDir = File(System.getProperty("java.io.tmpdir"), "privacymesh-wintun")
+        destDir.mkdirs()
+        val dest = File(destDir, dllName)
+        if (!dest.isFile || dest.length() != bytes.size.toLong()) {
+            dest.writeBytes(bytes)
         }
+        NativeLibrary.addSearchPath("wintun", destDir.absolutePath)
     }
 
     override fun open(name: String, address: String, prefixLen: Int, mtu: Int): TunHandle {
