@@ -80,7 +80,7 @@ class BearerManager(
     }
 
     private fun upNonTor(): List<Bearer> =
-        bearers.filter { it.isUp.value && it.type != BearerType.TOR_AU }
+        bearers.filter { it.isUp.value && it.canSend && it.type != BearerType.TOR_AU }
 
     private suspend fun trySend(bearer: Bearer, destination: ByteArray, payload: ByteArray): Boolean =
         runCatching { bearer.send(destination, payload) }.getOrDefault(false)

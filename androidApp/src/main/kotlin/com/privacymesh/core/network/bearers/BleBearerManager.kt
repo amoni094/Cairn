@@ -28,6 +28,8 @@ class BleBearerManager @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : Bearer {
     override val type: BearerType = BearerType.BLE
+    /** BLE is receive-only until GATT client + fragmentation is implemented. */
+    override val canSend: Boolean = false
 
     private val _isUp = MutableStateFlow(false)
     override val isUp: StateFlow<Boolean> = _isUp.asStateFlow()
@@ -101,6 +103,8 @@ class BleBearerManager @Inject constructor(
         scanning = false
         _isUp.value = false
     }
+
+    override suspend fun send(destination: ByteArray, payload: ByteArray): Boolean = false
 
     private fun hasScanPermission(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {

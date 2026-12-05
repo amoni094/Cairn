@@ -7,7 +7,9 @@ import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.ReplayCache
 import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.util.AppResult
+import com.privacymesh.core.util.constantTimeEquals
 import com.privacymesh.core.util.wipe
+import kotlinx.coroutines.delay
 
 /**
  * Local TUN/mesh ingest. Declared in :core so [InboundPacketHandler] does not
@@ -65,10 +67,12 @@ class InboundPacketHandler(
                     is AppResult.Failure -> return
                     is AppResult.Success -> {
                         if (replay.checkAndRemember(tag, epoch)) return
+                        val delayMs = bucketToDelayMs(peeled.value.delayBucket)
+                        if (delayMs > 0L) delay(delayMs)
                         val us = keys.meshId().getOrNull()
                         try {
                             val dest = peeled.value.nextDestination
-                            if (us != null && dest.contentEquals(us)) {
+                            if (us != null && dest.constantTimeEquals(us)) {
                                 engine?.ingestFromMesh(peeled.value.packet.payload)
                             } else {
                                 reticulum.send(dest, sphinx.encode(peeled.value.packet))
@@ -87,4 +91,10 @@ class InboundPacketHandler(
     }
 
     private fun epochDay(): Long = System.currentTimeMillis() / 86_400_000L
+
+    /** bucket 0 = no delay; 1-255 = 500ms steps, capped at 30s. */
+    private fun bucketToDelayMs(bucket: Int): Long {
+        if (bucket == 0) return 0L
+        return (bucket.toLong() * 500L).coerceAtMost(30_000L)
+    }
 }

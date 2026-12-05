@@ -4,6 +4,7 @@ import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.MeshLocalDelivery
 import com.privacymesh.core.routing.PathSelector
 import com.privacymesh.core.routing.RoutingProfile
+import com.privacymesh.core.util.SecureLog
 import kotlinx.coroutines.CoroutineScope
 
 /**
@@ -148,6 +149,15 @@ class MeshTunnelEngine(
      */
     override suspend fun ingestFromMesh(raw: ByteArray) {
         val decoded = MeshTunnelFrame.decode(raw) ?: return
+        val ip = TunPacket.parse(decoded.payload)
+        if (ip == null) {
+            SecureLog.w(TAG, "ingestFromMesh: dropping non-IPv4 payload")
+            return
+        }
         tunWriter?.write(decoded.payload)
+    }
+
+    private companion object {
+        const val TAG = "MeshTunnelEngine"
     }
 }

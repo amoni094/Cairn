@@ -8,6 +8,7 @@ import com.privacymesh.core.util.SecureLog
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.Pointer
+import com.sun.jna.ptr.LongByReference
 
 /**
  * JNA facade over libsodium. [librns.so] / libsodium are not in this tree yet;

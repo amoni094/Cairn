@@ -1,5 +1,8 @@
 package com.privacymesh.core.routing
 
+import kotlin.math.ln
+import kotlin.random.Random
+
 /**
  * Global send/cover profile. Controls path selection, Sphinx wrapping,
  * cover traffic, and bearer preference.
@@ -33,6 +36,17 @@ enum class RoutingProfile {
             MAX_PRIVACY -> 0.2
             else -> 0.0
         }
+
+    /**
+     * Exponential Loopix mix delay mapped onto 0-255 buckets of 500ms.
+     * Mean = 1/loopixMu seconds. [loopixMu] <= 0 disables delay (bucket 0).
+     */
+    fun sampleDelayBucket(): Int {
+        if (loopixMu <= 0.0) return 0
+        val meanMs = (1.0 / loopixMu) * 1000.0
+        val sampleMs = -meanMs * ln(Random.nextDouble().coerceAtLeast(1e-9))
+        return (sampleMs / 500.0).toInt().coerceIn(0, 255)
+    }
 
     val usesCoverTraffic: Boolean
         get() = this == MAX_PRIVACY

@@ -49,8 +49,8 @@ class PathSelector @Inject constructor(
         val estimatedRttMs: Long,
         val loopFailRate: Double,
         val geographicRegion: String,
-        val rfNeighbourhood: String,
-        val inviteLineage: String,
+        val rfNeighbourhood: String?,
+        val inviteLineage: String?,
     )
 
     data class SelectedPath(
@@ -272,10 +272,12 @@ class PathSelector @Inject constructor(
         }
 
     private fun violatesHardConstraints(hops: List<CandidateHop>, rttBudgetMs: Long): Boolean {
-        val neighbourhoods = hops.map { it.rfNeighbourhood }
-        if (neighbourhoods.toSet().size != hops.size) return true
-        val lineages = hops.map { it.inviteLineage }
-        if (lineages.toSet().size != hops.size) return true
+        // Unknown (null/blank) is not a diversity claim: skip uniqueness for those
+        // hops, reject only when *known* values collide.
+        val knownNeighbourhoods = hops.mapNotNull { it.rfNeighbourhood?.takeIf { n -> n.isNotBlank() } }
+        if (knownNeighbourhoods.toSet().size != knownNeighbourhoods.size) return true
+        val knownLineages = hops.mapNotNull { it.inviteLineage?.takeIf { n -> n.isNotBlank() } }
+        if (knownLineages.toSet().size != knownLineages.size) return true
         if (hops.any { it.loopFailRate > LOOP_FAIL_MAX }) return true
         val rtt = hops.sumOf { it.estimatedRttMs }
         if (rtt > rttBudgetMs) return true
@@ -303,12 +305,15 @@ class PathSelector @Inject constructor(
         val latencyPenalty = hops.sumOf { it.estimatedRttMs }.toDouble() / LATENCY_DIVISOR
         val loopPenalty = hops.sumOf { it.loopFailRate } * LOOP_PENALTY_WEIGHT
         val compel = compellabilityScorer.penalty(links, profile.alpha)
+        val unknownDiversity = hops.count { it.rfNeighbourhood.isNullOrBlank() } +
+            hops.count { it.inviteLineage.isNullOrBlank() }
         return diversity.uniqueBearers.toDouble() +
             diversity.transitions.toDouble() +
             regions.toDouble() -
             compel -
             latencyPenalty -
-            loopPenalty
+            loopPenalty -
+            unknownDiversity * UNKNOWN_DIVERSITY_PENALTY
     }
 
     companion object {
@@ -322,6 +327,7 @@ class PathSelector @Inject constructor(
         const val QUARTILE_DIVISOR = 4
         const val LATENCY_DIVISOR = 10_000.0
         const val LOOP_PENALTY_WEIGHT = 4.0
+        const val UNKNOWN_DIVERSITY_PENALTY = 1.0
         const val PROPOSAL_BUFFER = 8
         const val HARD_REJECT_JURISDICTION = "AU"
         private val AU_EXTERNAL_TERRITORIES = setOf("CX", "CC", "NF", "HM")

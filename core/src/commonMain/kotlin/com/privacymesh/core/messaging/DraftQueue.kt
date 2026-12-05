@@ -131,15 +131,14 @@ class DraftQueue @Inject constructor(
 
     private suspend fun sendMaxPrivacy(id: Long, wire: ByteArray, destinationMeshId: ByteArray) {
         val candidates = tracker.mixSet().map { peer ->
-            val idHex = peer.meshId.joinToString("") { b -> "%02x".format(b) }
             PathSelector.CandidateHop(
                 peer = peer,
                 inboundBearer = peer.inboundBearer,
                 estimatedRttMs = DEFAULT_ESTIMATED_RTT_MS,
                 loopFailRate = 0.0,
                 geographicRegion = peer.jurisdiction ?: UNKNOWN_REGION,
-                rfNeighbourhood = peer.rfNeighbourhood ?: idHex,
-                inviteLineage = idHex,
+                rfNeighbourhood = peer.rfNeighbourhood,
+                inviteLineage = peer.inviteLineage,
             )
         }
         val path = pathSelector.select(
@@ -153,25 +152,33 @@ class DraftQueue @Inject constructor(
             when (path) {
                 is AppResult.Failure -> return@withLock
                 is AppResult.Success -> {
-                    val mapped = path.value.hops.map { hop ->
-                        SphinxLayer.MixHop(
-                            publicKey = hop.peer.mixPublicKey,
-                            destinationHash = hop.peer.meshId.copyOf(SphinxLayer.DEST_LEN),
-                            delayBucket = 0,
-                        )
-                    }
-                    val hops = when {
-                        mapped.size > SphinxLayer.HOPS -> mapped.take(SphinxLayer.HOPS)
-                        mapped.size < SphinxLayer.HOPS -> {
-                            SecureLog.w(TAG, "insufficient_hops: ${mapped.size} < ${SphinxLayer.HOPS}")
+                    val selectedHops = when {
+                        path.value.hops.size > SphinxLayer.HOPS -> path.value.hops.take(SphinxLayer.HOPS)
+                        path.value.hops.size < SphinxLayer.HOPS -> {
+                            SecureLog.w(TAG, "insufficient_hops: ${path.value.hops.size} < ${SphinxLayer.HOPS}")
                             messages.mark(id, MessageRepository.STATUS_FAILED)
                             return@withLock
                         }
-                        else -> mapped
+                        else -> path.value.hops
                     }
-                    when (val pkt = sphinx.wrap(hops, wire)) {
+                    // hop[i].destinationHash is the next relay (or the LXMF recipient on the last hop).
+                    // Send the wrapped packet to hop[0]'s meshId, not hop[0].destinationHash.
+                    val firstHopDest = selectedHops.first().peer.meshId.copyOf(SphinxLayer.DEST_LEN)
+                    val routedHops = selectedHops.mapIndexed { i, selectedHop ->
+                        val nextDest = if (i < selectedHops.size - 1) {
+                            selectedHops[i + 1].peer.meshId
+                        } else {
+                            destinationMeshId
+                        }
+                        SphinxLayer.MixHop(
+                            publicKey = selectedHop.peer.mixPublicKey,
+                            destinationHash = nextDest.copyOf(SphinxLayer.DEST_LEN),
+                            delayBucket = RoutingProfile.MAX_PRIVACY.sampleDelayBucket(),
+                        )
+                    }
+                    when (val pkt = sphinx.wrap(routedHops, wire)) {
                         is AppResult.Success -> {
-                            val sendResult = reticulum.send(hops.first().destinationHash, sphinx.encode(pkt.value))
+                            val sendResult = reticulum.send(firstHopDest, sphinx.encode(pkt.value))
                             val status = if (sendResult is AppResult.Success) {
                                 MessageRepository.STATUS_SENT
                             } else {

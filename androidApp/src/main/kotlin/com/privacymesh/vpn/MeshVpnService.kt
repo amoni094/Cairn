@@ -176,15 +176,14 @@ class MeshVpnService : VpnService() {
             return // NEVER send plaintext on MAX_PRIVACY
         }
         val candidates = peers.map { peer ->
-            val idHex = peer.meshId.joinToString("") { b -> "%02x".format(b) }
             PathSelector.CandidateHop(
                 peer = peer,
                 inboundBearer = peer.inboundBearer,
                 estimatedRttMs = 50L,
                 loopFailRate = 0.0,
                 geographicRegion = peer.jurisdiction ?: "UN",
-                rfNeighbourhood = peer.rfNeighbourhood ?: idHex,
-                inviteLineage = idHex,
+                rfNeighbourhood = peer.rfNeighbourhood,
+                inviteLineage = peer.inviteLineage,
             )
         }
         val path = pathSelector.select(
@@ -201,7 +200,7 @@ class MeshVpnService : VpnService() {
             SphinxLayer.MixHop(
                 publicKey = hop.peer.mixPublicKey,
                 destinationHash = hop.peer.meshId.copyOf(SphinxLayer.DEST_LEN),
-                delayBucket = 0,
+                delayBucket = RoutingProfile.MAX_PRIVACY.sampleDelayBucket(),
             )
         }
         val hops = when {
@@ -228,7 +227,7 @@ class MeshVpnService : VpnService() {
                 when (val pkt = sphinx.wrap(routedHops, slice)) {
                     is AppResult.Success -> {
                         val wire = sphinx.encode(pkt.value)
-                        bearers.sendOnAll(firstHopDest, wire)
+                        bearers.send(firstHopDest, wire)
                     }
                     is AppResult.Failure -> {
                         SecureLog.w(TAG, "MAX_PRIVACY: sphinx.wrap failed; dropping slice: ${pkt.message}")

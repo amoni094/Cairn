@@ -10,6 +10,11 @@ import kotlinx.coroutines.flow.StateFlow
 interface Bearer {
     val type: BearerType
     val isUp: StateFlow<Boolean>
+    /**
+     * False when this bearer cannot transmit (e.g. BLE scan-only).
+     * [BearerManager.send]/[BearerManager.sendOnAll] skip bearers with canSend=false.
+     */
+    val canSend: Boolean get() = true
     suspend fun start()
     suspend fun stop()
 

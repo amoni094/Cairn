@@ -18,4 +18,6 @@ data class MixCapablePeer(
     val relayPublicKey: ByteArray? = null,
     val inboundBearer: BearerType = BearerType.WIFI_LAN,
     val rfNeighbourhood: String? = null,
+    /** Invite-voucher lineage; null until announces carry it. */
+    val inviteLineage: String? = null,
 )

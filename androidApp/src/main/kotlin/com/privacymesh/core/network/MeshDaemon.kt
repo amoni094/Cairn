@@ -29,6 +29,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -107,10 +108,11 @@ class MeshDaemon : Service() {
                 replayCache.warmup()
                 draftQueue.warmup()
                 wireInbound()
-                bearers.onBearerUp = { scope.launch { draftQueue.flushQueued() } }
                 bearers.startAll()
-                draftQueue.flushQueued()
                 reticulum.announce()
+                delay(Random.nextLong(500, 2_000))
+                bearers.onBearerUp = { scope.launch { draftQueue.flushQueued() } }
+                draftQueue.flushQueued()
             }
             if (started.isSuccess) {
                 restartAttempt = 0
@@ -119,7 +121,7 @@ class MeshDaemon : Service() {
             }
             restartAttempt += 1
             SecureLog.w(TAG, "boot failed attempt=$restartAttempt; backing off")
-            delay(delayMs)
+            delay(delayMs + (delayMs * Random.nextDouble(0.0, 1.0)).toLong())
             delayMs = (delayMs * 2).coerceAtMost(60_000L)
         }
     }

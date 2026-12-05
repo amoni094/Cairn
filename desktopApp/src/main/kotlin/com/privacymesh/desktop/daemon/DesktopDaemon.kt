@@ -12,6 +12,7 @@ import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
 import com.privacymesh.desktop.bootstrap.BootstrapClient
+import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -58,9 +59,7 @@ class DesktopDaemon(
                 replayCache.warmup()
                 draftQueue.warmup()
                 started.wireInbound()
-                bearers.onBearerUp = { started.launch { draftQueue.flushQueued() } }
                 bearers.startAll()
-                draftQueue.flushQueued()
                 bootstrapClient?.let { client ->
                     runCatching {
                         val pub = when (val r = keys.identityPublicKey()) {
@@ -73,6 +72,9 @@ class DesktopDaemon(
                     }.onFailure { SecureLog.w(TAG, "bootstrap contact failed") }
                 }
                 reticulum.announce()
+                delay(Random.nextLong(500, 2_000))
+                bearers.onBearerUp = { started.launch { draftQueue.flushQueued() } }
+                draftQueue.flushQueued()
             }
             if (booted.isSuccess) {
                 started.launch {
@@ -81,7 +83,7 @@ class DesktopDaemon(
                 return
             }
             SecureLog.w(TAG, "boot failed; backing off")
-            delay(delayMs)
+            delay(delayMs + (delayMs * Random.nextDouble(0.0, 1.0)).toLong())
             delayMs = (delayMs * 2).coerceAtMost(60_000L)
         }
     }

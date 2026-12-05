@@ -25,6 +25,10 @@ import kotlinx.coroutines.withContext
  *   [49..50] jurisdictionLen (uint16 big-endian), 0 if not internet-capable
  *   [51..51+jurisdictionLen-1] jurisdiction ISO country code (ASCII, max 8 chars)
  *   [51+jurisdictionLen..51+jurisdictionLen+31] relayPublicKey (32 bytes X25519, present iff INTERNET_CAPABLE)
+ *
+ * Phase 1 does not carry rfNeighbourhood / inviteLineage; those stay null
+ * until a later announce version. PathSelector treats null as unknown
+ * (no fake uniqueness via meshId).
  */
 // Wire layout is the Phase 1 announce format (see field constants below).
 // ReticulumBridge.onAnnounceReceived dispatches raw bytes here via MeshDaemon.wireInbound().

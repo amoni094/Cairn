@@ -5,6 +5,7 @@ import javax.inject.Singleton
 
 import com.privacymesh.core.db.dao.ReplayTagDao
 import com.privacymesh.core.db.entities.ReplayTagEntity
+import com.privacymesh.core.util.SecureLog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -21,6 +22,8 @@ class ReplayCache @Inject constructor(
 ) {
     private val mutex = Mutex()
     private val bloom = BooleanArray(BLOOM_M)
+    private var tagCount = 0
+    private var saturated = false
 
     /**
      * Reload Bloom bits from SQLCipher. Call once after FGS boot so process
@@ -29,18 +32,21 @@ class ReplayCache @Inject constructor(
     suspend fun warmup() = withContext(Dispatchers.IO) {
         mutex.withLock {
             bloom.fill(false)
-            dao.allHashes().forEach { bloomInsert(it) }
-            // Keep yesterday + today; epoch is TTL metadata, not a membership boundary.
-            val today = epochDay()
-            dao.pruneOlderThan(today - 1)
-            bloom.fill(false)
-            dao.allHashes().forEach { bloomInsert(it) }
+            val hashes = dao.allHashes()
+            hashes.forEach { bloomInsert(it) }
+            tagCount = hashes.size
+            // Tags are pruned only on identity rotation (wipeOnKeyRotation)
+            if (tagCount >= MAX_REPLAY_TAGS) {
+                saturated = true
+                SecureLog.w(TAG, "replay tag store over cap; dropping inbound until identity rotation")
+            }
         }
     }
 
     /** True if [tag] is already stored in any epoch. [epoch] is unused for membership. */
     suspend fun seen(tag: ByteArray, epoch: Long): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (saturated) return@withLock true
             if (!bloomMaybe(tag)) return@withLock false
             dao.count(tag) > 0
         }
@@ -56,6 +62,10 @@ class ReplayCache @Inject constructor(
     /** True if [tag] was already recorded in any epoch. Records it otherwise. Atomic under [mutex]. */
     suspend fun checkAndRemember(tag: ByteArray, epoch: Long): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (saturated || tagCount >= MAX_REPLAY_TAGS) {
+                saturated = true
+                return@withLock true
+            }
             if (bloomMaybe(tag) && dao.count(tag) > 0) {
                 return@withLock true
             }
@@ -70,16 +80,26 @@ class ReplayCache @Inject constructor(
     suspend fun wipeOnKeyRotation() = withContext(Dispatchers.IO) {
         mutex.withLock {
             bloom.fill(false)
+            tagCount = 0
+            saturated = false
             dao.wipeAll()
         }
     }
 
-    /** Drop persisted tags with epoch strictly less than [epoch]. Bloom is not rebuilt. */
+    /**
+     * Intentionally a no-op. Time-based tag deletion re-opens deterministic
+     * HKDF replay tags after TTL. Tags persist until [wipeOnKeyRotation].
+     */
     suspend fun dropEpochsBefore(epoch: Long) = withContext(Dispatchers.IO) {
-        mutex.withLock { dao.deleteOlderThan(epoch) }
+        // Epoch metadata is unused for membership; do not delete tags.
     }
 
     private suspend fun record(tag: ByteArray, epoch: Long) {
+        if (tagCount >= MAX_REPLAY_TAGS) {
+            saturated = true
+            SecureLog.w(TAG, "replay tag store over cap; dropping inbound until identity rotation")
+            return
+        }
         bloomInsert(tag)
         dao.insert(
             ReplayTagEntity(
@@ -88,6 +108,7 @@ class ReplayCache @Inject constructor(
                 insertedAt = System.currentTimeMillis(),
             ),
         )
+        tagCount += 1
     }
 
     private fun bloomMaybe(tag: ByteArray): Boolean {
@@ -115,10 +136,10 @@ class ReplayCache @Inject constructor(
         return Triple(h1, h2, h3)
     }
 
-    private fun epochDay(): Long = System.currentTimeMillis() / 86_400_000L
-
     companion object {
+        private const val TAG = "ReplayCache"
         private const val BLOOM_M = 1 shl 16
+        private const val MAX_REPLAY_TAGS = 500_000
         /** FNV-1a offset basis 0x811C9DC5 as a signed Int. */
         private const val FNV_OFFSET_BASIS = -2128831035
         private const val FNV_PRIME = 0x01000193

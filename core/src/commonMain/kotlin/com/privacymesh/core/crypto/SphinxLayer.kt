@@ -11,7 +11,7 @@ import java.security.SecureRandom
  * Sphinx v2: 3 fixed hops, per-hop HKDF domain labels, ChaCha20 SPRP XOR
  * on the mix payload (not AEAD), 128-bit truncated HMAC gamma over
  * (alpha || beta), plus a 16-byte payload MAC so an active relay cannot
- * bitflip the payload undetected. Nonce is KDF(s_i, "nonce"), never a sender
+ * bitflip the payload undetected. Nonce is KDF(s_i, "sphinx-v2-nonce"), never a sender
  * counter. Alpha is rejected if it is a Curve25519 low-order point.
  *
  * Wire length is unchanged ([WIRE_LEN]). Payload layout is
@@ -366,13 +366,13 @@ class SphinxLayer @Inject constructor() {
         const val WIRE_LEN = ALPHA_LEN + BETA_LEN + GAMMA_LEN + PAYLOAD_LEN
         const val VERSION = 2
         const val WIRE_VERSION_LABEL = "sphinx-v2"
-        const val LABEL_ENC = "enc"
-        const val LABEL_MAC = "mac"
-        const val LABEL_PAYLOAD = "payload"
-        const val LABEL_PAYLOAD_MAC = "payload_mac"
-        const val LABEL_BLIND = "blind"
-        const val LABEL_NONCE = "nonce"
-        const val LABEL_REPLAY = "replay"
+        const val LABEL_ENC = "sphinx-v2-enc"
+        const val LABEL_MAC = "sphinx-v2-mac"
+        const val LABEL_PAYLOAD = "sphinx-v2-payload"
+        const val LABEL_PAYLOAD_MAC = "sphinx-v2-payload-mac"
+        const val LABEL_BLIND = "sphinx-v2-blind"
+        const val LABEL_NONCE = "sphinx-v2-nonce"
+        const val LABEL_REPLAY = "sphinx-v2-replay"
         private const val GAMMA_OFFSET = DEST_LEN
         private const val DELAY_OFFSET = DEST_LEN + GAMMA_LEN
         private const val HOPS_FROM_EXIT_OFFSET = DELAY_OFFSET + 1

@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -23,6 +24,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlin.random.Random
 
 /**
  * TCP listen + UDP multicast discovery.
@@ -67,6 +69,7 @@ class TcpBearerManager(
             _isUp.value = true
             started.launch { acceptLoop(ss) }
             started.launch { multicastLoop(ms) }
+            started.launch { announceLoop(ms) }
             SecureLog.i(TAG) { "TCP LAN bearer listening" }
         }
     }
@@ -142,15 +145,25 @@ class TcpBearerManager(
                     inbound?.invoke(packet.data.copyOf(packet.length))
                 }
             } catch (_: SocketTimeoutException) {
-                advertise(ms)
+                // expected — re-check cancellation; announceLoop owns beacons
             } catch (_: Exception) {
                 if (job.isActive) SecureLog.w(TAG, "multicast loop error")
             }
         }
     }
 
+    private suspend fun announceLoop(ms: MulticastSocket) {
+        val job = scope ?: return
+        while (job.isActive) {
+            delay(Random.nextLong(5_000, 15_000))
+            advertise(ms)
+        }
+    }
+
     private fun advertise(ms: MulticastSocket) {
-        val payload = "privacymesh".toByteArray()
+        val nonce = ByteArray(8)
+        Random.nextBytes(nonce)
+        val payload = BEACON_PREFIX + nonce
         val packet = DatagramPacket(
             payload,
             payload.size,
@@ -169,5 +182,6 @@ class TcpBearerManager(
         private const val MDNS_PORT = 5353
         private const val MDNS_BUF = 512
         private const val MDNS_GROUP = "224.0.0.251"
+        private val BEACON_PREFIX = "privacymesh".toByteArray()
     }
 }
