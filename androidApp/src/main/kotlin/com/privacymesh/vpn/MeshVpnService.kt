@@ -14,6 +14,7 @@ import androidx.core.content.ContextCompat
 import com.privacymesh.R
 import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.network.BearerManager
+import com.privacymesh.core.network.InboundPacketHandler
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.routing.PathSelector
@@ -49,6 +50,7 @@ class MeshVpnService : VpnService() {
     @Inject lateinit var pathSelector: PathSelector
     @Inject lateinit var sphinx: SphinxLayer
     @Inject lateinit var tracker: MixCapableTracker
+    @Inject lateinit var inboundHandler: InboundPacketHandler
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val engine by lazy { MeshTunnelEngine(scope, preferences.cachedProfile) }
@@ -135,16 +137,20 @@ class MeshVpnService : VpnService() {
             }
         }
         engine.onFrameReady = { frame ->
-            if (engine.routingProfile == RoutingProfile.MAX_PRIVACY) {
-                sphinxWrapAndSend(frame)
-            } else {
-                // BALANCED / INTERNET_DOWN_RELAY: best-effort direct send, no Sphinx
-                bearers.sendOnAll(ByteArray(SphinxLayer.DEST_LEN), frame)
+            scope.launch {
+                if (engine.routingProfile == RoutingProfile.MAX_PRIVACY) {
+                    sphinxWrapAndSend(frame)
+                } else {
+                    // BALANCED / INTERNET_DOWN_RELAY: best-effort direct send, no Sphinx
+                    bearers.sendOnAll(ByteArray(SphinxLayer.DEST_LEN), frame)
+                }
             }
         }
+        inboundHandler.bindEngine { frame -> engine.ingestFromMesh(frame) }
         try {
             tunReader(input)
         } finally {
+            inboundHandler.unbindEngine()
             engine.onFrameReady = null
             engine.tunWriter = null
             runCatching { input.close() }
@@ -231,6 +237,7 @@ class MeshVpnService : VpnService() {
     private fun tearDown(state: VpnState) {
         pumpJob?.cancel()
         pumpJob = null
+        inboundHandler.unbindEngine()
         engine.onFrameReady = null
         engine.tunWriter = null
         runCatching { tunFd?.close() }

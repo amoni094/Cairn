@@ -83,6 +83,7 @@ object DesktopModule {
                 config = DesktopTunnelConfig(),
                 daemon = get(),
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+                preferences = get(),
             )
         }
         single {

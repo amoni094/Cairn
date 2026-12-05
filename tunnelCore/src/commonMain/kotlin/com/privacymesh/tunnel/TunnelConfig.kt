@@ -1,5 +1,6 @@
 package com.privacymesh.tunnel
 
+import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.routing.RoutingProfile
 
 /**
@@ -29,6 +30,8 @@ data class TunnelConfig(
         const val DEFAULT_TUN_ADDRESS: String = "10.13.37.1"
         const val DEFAULT_TUN_MASK: Int = 24
         const val DEFAULT_TUN_MTU: Int = 1500
+        /** Sphinx PAYLOAD_LEN (208) minus MeshTunnelFrame.HEADER_SIZE (6). */
+        const val MAX_PRIVACY_MTU: Int = SphinxLayer.PAYLOAD_LEN - MeshTunnelFrame.HEADER_SIZE
         const val DEFAULT_SOCKS5_PORT: Int = 1080
         const val DEFAULT_SOCKS5_ENABLED: Boolean = true
         const val DEFAULT_DNS_SERVER: String = "10.13.37.1"

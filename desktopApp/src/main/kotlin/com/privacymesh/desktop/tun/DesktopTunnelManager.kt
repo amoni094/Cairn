@@ -1,7 +1,10 @@
 package com.privacymesh.desktop.tun
 
+import com.privacymesh.core.network.MeshPreferences
+import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.desktop.daemon.DesktopDaemon
+import com.privacymesh.tunnel.TunnelConfig
 import java.util.concurrent.atomic.AtomicBoolean
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -25,6 +28,7 @@ class DesktopTunnelManager(
     val config: DesktopTunnelConfig,
     val daemon: DesktopDaemon,
     val scope: CoroutineScope,
+    private val preferences: MeshPreferences? = null,
 ) {
     private val lifecycle = Mutex()
     private val started = AtomicBoolean(false)
@@ -55,12 +59,18 @@ class DesktopTunnelManager(
      */
     suspend fun start(): AppResult<Unit> = lifecycle.withLock {
         if (started.get()) return@withLock AppResult.Success(Unit)
-        val tun = platform.open(config.tunName, config.tunAddress, config.prefixLen, config.mtu)
+        val mtu = if (preferences?.cachedProfile == RoutingProfile.MAX_PRIVACY) {
+            TunnelConfig.MAX_PRIVACY_MTU
+        } else {
+            config.mtu
+        }
+        val tun = platform.open(config.tunName, config.tunAddress, config.prefixLen, mtu)
         handle = tun
         val tunOk = tun.fd >= 0
         if (tunOk) {
+            platform.setMtu(tun, mtu)
             onMeshPacket = { packet -> writeTun(packet) }
-            val loop = TunReadLoop(tun, config.mtu)
+            val loop = TunReadLoop(tun, mtu)
             readLoop = loop
             readJob = scope.launch {
                 loop.start(this) { packet ->

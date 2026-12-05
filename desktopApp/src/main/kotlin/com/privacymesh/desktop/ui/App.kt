@@ -49,11 +49,13 @@ fun App(onClose: () -> Unit) {
         tunnelManager.onTunPacket = { raw -> meshEngine.ingestFromTun(raw) }
         meshEngine.tunWriter = TunWriter { pkt -> tunnelManager.writeMeshPacket(pkt) }
         meshEngine.onFrameReady = { frame ->
-            if (meshEngine.routingProfile == RoutingProfile.MAX_PRIVACY) {
-                sphinxWrapAndSend(frame, sphinx, tracker, pathSelector, daemon.bearers)
-            } else {
-                // BALANCED / INTERNET_DOWN_RELAY: best-effort direct send, no Sphinx
-                daemon.bearers.sendOnAll(ByteArray(SphinxLayer.DEST_LEN), frame)
+            scope.launch {
+                if (meshEngine.routingProfile == RoutingProfile.MAX_PRIVACY) {
+                    sphinxWrapAndSend(frame, sphinx, tracker, pathSelector, daemon.bearers)
+                } else {
+                    // BALANCED / INTERNET_DOWN_RELAY: best-effort direct send, no Sphinx
+                    daemon.bearers.sendOnAll(ByteArray(SphinxLayer.DEST_LEN), frame)
+                }
             }
         }
         tunnelStatus = TunnelStatus.STARTING

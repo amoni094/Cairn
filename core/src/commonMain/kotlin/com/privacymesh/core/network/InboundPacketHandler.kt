@@ -31,7 +31,7 @@ class InboundPacketHandler(
     private val replay: ReplayCache,
     private val keys: KeyManager,
     private val reticulum: ReticulumBridge,
-    private val engine: MeshLocalDelivery? = null,
+    private var engine: MeshLocalDelivery? = null,
 ) {
     @Inject constructor(
         sphinx: SphinxLayer,
@@ -39,6 +39,16 @@ class InboundPacketHandler(
         keys: KeyManager,
         reticulum: ReticulumBridge,
     ) : this(sphinx, replay, keys, reticulum, null)
+
+    /** Bind the live TUN engine after VpnService / desktop tunnel start. */
+    fun bindEngine(delivery: MeshLocalDelivery) {
+        engine = delivery
+    }
+
+    /** Drop the TUN engine on teardown so local delivery becomes a no-op. */
+    fun unbindEngine() {
+        engine = null
+    }
 
     suspend fun handle(raw: ByteArray) {
         val packet = sphinx.decode(raw) ?: return
@@ -59,7 +69,7 @@ class InboundPacketHandler(
                         try {
                             val dest = peeled.value.nextDestination
                             if (us != null && dest.contentEquals(us)) {
-                                engine?.ingestFromMesh(sphinx.encode(peeled.value.packet))
+                                engine?.ingestFromMesh(peeled.value.packet.payload)
                             } else {
                                 reticulum.send(dest, sphinx.encode(peeled.value.packet))
                             }

@@ -33,6 +33,9 @@ sealed class PlatformTun {
      */
     abstract fun close(handle: TunHandle)
 
+    /** Best-effort MTU update after [open]. No-op on a failed handle. */
+    open fun setMtu(handle: TunHandle, mtu: Int) {}
+
     companion object {
         /**
          * @return the TUN backend for `os.name` (Windows uses Wintun via JNA)
@@ -97,6 +100,14 @@ object LinuxTun : PlatformTun() {
 
     override fun close(handle: TunHandle) {
         if (handle.fd >= 0) libc.close(handle.fd)
+    }
+
+    override fun setMtu(handle: TunHandle, mtu: Int) {
+        if (handle.fd < 0) return
+        runCatching {
+            ProcessBuilder("ip", "link", "set", "dev", handle.name, "mtu", mtu.toString())
+                .redirectErrorStream(true).start().waitFor()
+        }.onFailure { println("LinuxTun: ip link set mtu failed: ${it.message}") }
     }
 
     /**
@@ -294,6 +305,14 @@ object MacosTun : PlatformTun() {
         if (handle.fd >= 0) PosixLibC.INSTANCE.close(handle.fd)
     }
 
+    override fun setMtu(handle: TunHandle, mtu: Int) {
+        if (handle.fd < 0) return
+        runCatching {
+            ProcessBuilder("ifconfig", handle.name, "mtu", mtu.toString())
+                .redirectErrorStream(true).start().waitFor()
+        }.onFailure { println("MacosTun: ifconfig mtu failed: ${it.message}") }
+    }
+
     private fun configureIface(ifName: String, address: String, prefixLen: Int, mtu: Int) {
         val mask = prefixLenToMask(prefixLen)
         runCatching {
@@ -379,6 +398,16 @@ object WindowsTun : PlatformTun() {
 
     override fun close(handle: TunHandle) {
         SessionRegistry.release(handle.fd)
+    }
+
+    override fun setMtu(handle: TunHandle, mtu: Int) {
+        if (handle.fd < 0) return
+        runCatching {
+            ProcessBuilder(
+                "netsh", "interface", "ipv4", "set", "subinterface",
+                handle.name, "mtu=$mtu", "store=persistent",
+            ).redirectErrorStream(true).start().waitFor()
+        }.onFailure { println("WindowsTun: netsh MTU config failed: ${it.message}") }
     }
 
     /**

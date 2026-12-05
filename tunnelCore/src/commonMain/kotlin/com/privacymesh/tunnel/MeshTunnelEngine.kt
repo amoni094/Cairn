@@ -139,12 +139,15 @@ class MeshTunnelEngine(
     }
 
     /**
-     * Ingest a mesh-layer frame: unwrap, look up the NAT session, write to TUN.
-     * Unknown sessions and truncated frames are dropped.
+     * Ingest a mesh-layer frame and write the IPv4 payload to TUN.
+     *
+     * Session ids are allocated by the sender in [ingestFromTun]; the receiver
+     * has no matching row. The session table is outbound NAT only — inbound
+     * delivery writes the payload regardless. Truncated frames are dropped.
+     * A null [tunWriter] (no active TUN) is a no-op.
      */
     override suspend fun ingestFromMesh(raw: ByteArray) {
         val decoded = MeshTunnelFrame.decode(raw) ?: return
-        sessions.get(decoded.sessionId) ?: return
         tunWriter?.write(decoded.payload)
     }
 }
