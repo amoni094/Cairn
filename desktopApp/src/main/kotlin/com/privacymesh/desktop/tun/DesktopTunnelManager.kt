@@ -127,10 +127,15 @@ class DesktopTunnelManager(
     }
 
     private fun writeTun(packet: ByteArray) {
-        val fd = handle?.fd ?: return
-        if (fd < 0 || packet.isEmpty()) return
+        val h = handle ?: return
+        if (h.fd < 0 || packet.isEmpty()) return
         try {
-            PosixLibC.INSTANCE.write(fd, packet, packet.size)
+            val os = System.getProperty("os.name").orEmpty().lowercase()
+            if (os.contains("win")) {
+                WindowsTun.writePacket(h, packet)
+            } else {
+                PosixLibC.INSTANCE.write(h.fd, packet, packet.size)
+            }
         } catch (t: Throwable) {
             println("DesktopTunnelManager: TUN write failed: ${t.message}")
         }

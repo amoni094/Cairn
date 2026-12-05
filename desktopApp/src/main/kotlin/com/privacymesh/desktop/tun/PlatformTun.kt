@@ -315,7 +315,8 @@ object WindowsTun : PlatformTun() {
                 println("WindowsTun: failed to create or open adapter '$name'")
                 return TunHandle(-1, "error")
             }
-        val session = wintun.WintunStartSession(adapter, DEFAULT_RING_CAPACITY)
+        val capacity = DEFAULT_RING_CAPACITY.coerceIn(WINTUN_MIN_RING_CAPACITY, WINTUN_MAX_RING_CAPACITY)
+        val session = wintun.WintunStartSession(adapter, capacity)
             ?: run {
                 println("WindowsTun: WintunStartSession failed for '$name'")
                 wintun.WintunCloseAdapter(adapter)
