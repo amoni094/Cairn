@@ -16,6 +16,7 @@ import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.ReplayCache
 import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.db.AppDatabase
+import com.privacymesh.core.network.bearers.BleBearerManager
 import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.SecureLog
@@ -119,12 +120,20 @@ class MeshDaemon : Service() {
     private fun wireInbound() {
         reticulum.onPacketReceived = { raw -> scope.launch { inbound.handle(raw) } }
         reticulum.onAnnounceReceived = { raw ->
-            scope.launch { announces.onAnnounce(raw, BearerType.WIFI_LAN) }
+            scope.launch { announces.onAnnounce(raw, BearerType.INTERNET_TCP) }
         }
         bearers.attachInbound { raw ->
             scope.launch {
                 if (raw.size == SphinxLayer.WIRE_LEN) inbound.handle(raw)
                 else announces.onAnnounce(raw, BearerType.WIFI_LAN)
+            }
+        }
+        (bearers.getBearer(BearerType.BLE) as? BleBearerManager)?.let { ble ->
+            ble.onPacket = { raw ->
+                scope.launch {
+                    if (raw.size == SphinxLayer.WIRE_LEN) inbound.handle(raw)
+                    else announces.onAnnounce(raw, BearerType.BLE)
+                }
             }
         }
     }

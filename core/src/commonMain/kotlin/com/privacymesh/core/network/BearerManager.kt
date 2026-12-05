@@ -33,6 +33,8 @@ class BearerManager(
         bearers.forEach { it.attachInbound(handler) }
     }
 
+    fun getBearer(type: BearerType): Bearer? = bearers.firstOrNull { it.type == type }
+
     /**
      * Fan-out to every bearer that reports up. Returns how many accepted the
      * frame. A stub that is "up" but cannot send returns false (not counted).

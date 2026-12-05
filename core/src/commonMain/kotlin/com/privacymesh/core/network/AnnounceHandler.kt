@@ -9,6 +9,7 @@ import com.privacymesh.core.db.dao.PeerDao
 import com.privacymesh.core.db.entities.PeerEntity
 import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.util.SecureLog
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 
@@ -34,7 +35,22 @@ class AnnounceHandler @Inject constructor(
     private val peerDao: PeerDao,
     private val conversationDao: ConversationDao,
 ) {
+    private val lastSeen = ConcurrentHashMap<String, Long>()
+    private val counts = ConcurrentHashMap<String, Int>()
+
     suspend fun onAnnounce(raw: ByteArray, bearer: BearerType) = withContext(Dispatchers.Default) {
+        val key = raw.take(16).joinToString("") { "%02x".format(it) }
+        val now = System.currentTimeMillis()
+        val window = 60_000L
+        val last = lastSeen[key] ?: 0L
+        val count = if (now - last > window) {
+            lastSeen[key] = now
+            1
+        } else {
+            counts[key]?.plus(1) ?: 1
+        }
+        counts[key] = count
+        if (count > 10) return@withContext
         val parsed = parse(raw, bearer) ?: return@withContext
         tracker.upsert(parsed)
         peerDao.upsert(

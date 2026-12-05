@@ -15,6 +15,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -25,7 +26,7 @@ import kotlinx.coroutines.sync.withLock
  */
 class DesktopDaemon(
     private val reticulum: ReticulumBridge,
-    private val bearers: BearerManager,
+    internal val bearers: BearerManager,
     private val announces: AnnounceHandler,
     private val keys: KeyManager,
     private val replayCache: ReplayCache,
@@ -39,24 +40,39 @@ class DesktopDaemon(
         if (scope != null) return@withLock
         val started = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope = started
-        reticulum.start()
-        runCatching { replayCache.warmup() }
-        started.wireInbound()
-        bearers.startAll()
-        bootstrapClient?.let { client ->
-            runCatching {
-                val pub = when (val r = keys.identityPublicKey()) {
-                    is AppResult.Success -> r.value
-                    is AppResult.Failure -> error(r.message)
+        bootWithBackoff(started)
+    }
+
+    private suspend fun bootWithBackoff(started: CoroutineScope) {
+        var delayMs = 1_000L
+        while (true) {
+            val booted = runCatching {
+                reticulum.start()
+                replayCache.warmup()
+                started.wireInbound()
+                bearers.startAll()
+                bootstrapClient?.let { client ->
+                    runCatching {
+                        val pub = when (val r = keys.identityPublicKey()) {
+                            is AppResult.Success -> r.value
+                            is AppResult.Failure -> error(r.message)
+                        }
+                        client.register(pub)
+                        val foundPeers = client.queryPeers()
+                        SecureLog.i(TAG) { "bootstrap: found ${foundPeers.size} peers" }
+                    }.onFailure { SecureLog.w(TAG, "bootstrap contact failed") }
                 }
-                client.register(pub)
-                val foundPeers = client.queryPeers()
-                SecureLog.i(TAG) { "bootstrap: found ${foundPeers.size} peers" }
-            }.onFailure { SecureLog.w(TAG, "bootstrap contact failed") }
-        }
-        reticulum.announce()
-        started.launch {
-            SecureLog.i(TAG) { "desktop daemon running" }
+                reticulum.announce()
+            }
+            if (booted.isSuccess) {
+                started.launch {
+                    SecureLog.i(TAG) { "desktop daemon running" }
+                }
+                return
+            }
+            SecureLog.w(TAG, "boot failed; backing off")
+            delay(delayMs)
+            delayMs = (delayMs * 2).coerceAtMost(60_000L)
         }
     }
 
@@ -71,7 +87,7 @@ class DesktopDaemon(
     private fun CoroutineScope.wireInbound() {
         reticulum.onPacketReceived = { raw -> launch { inbound.handle(raw) } }
         reticulum.onAnnounceReceived = { raw ->
-            launch { announces.onAnnounce(raw, BearerType.WIFI_LAN) }
+            launch { announces.onAnnounce(raw, BearerType.INTERNET_TCP) }
         }
         bearers.attachInbound { raw ->
             launch {

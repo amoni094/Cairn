@@ -13,6 +13,7 @@ import androidx.compose.ui.window.Window
 import com.privacymesh.core.routing.PathSelector
 import com.privacymesh.core.routing.RouteProposal
 import com.privacymesh.core.util.AppResult
+import com.privacymesh.desktop.daemon.DesktopDaemon
 import com.privacymesh.desktop.tun.DesktopTunnelManager
 import com.privacymesh.tunnel.MeshTunnelEngine
 import com.privacymesh.tunnel.TunWriter
@@ -30,6 +31,7 @@ fun App(onClose: () -> Unit) {
     val koin = GlobalContext.get()
     val tunnelManager = remember { koin.get<DesktopTunnelManager>() }
     val pathSelector = remember { koin.get<PathSelector>() }
+    val daemon = remember { koin.get<DesktopDaemon>() }
     val scope = rememberCoroutineScope()
     var screen by remember { mutableStateOf<DesktopScreen>(DesktopScreen.Tunnel) }
     var pendingProposal by remember { mutableStateOf<RouteProposal?>(null) }
@@ -39,6 +41,11 @@ fun App(onClose: () -> Unit) {
         val meshEngine = koin.get<MeshTunnelEngine>()
         tunnelManager.onTunPacket = { raw -> meshEngine.ingestFromTun(raw) }
         meshEngine.tunWriter = TunWriter { pkt -> tunnelManager.writeMeshPacket(pkt) }
+        meshEngine.onFrameReady = { frame ->
+            scope.launch {
+                daemon.bearers.sendOnAll(ByteArray(16), frame)
+            }
+        }
         tunnelStatus = TunnelStatus.STARTING
         tunnelStatus = when (tunnelManager.start()) {
             is AppResult.Success -> TunnelStatus.RUNNING
@@ -52,6 +59,7 @@ fun App(onClose: () -> Unit) {
         onDispose {
             tunnelManager.onTunPacket = null
             koin.get<MeshTunnelEngine>().tunWriter = null
+            koin.get<MeshTunnelEngine>().onFrameReady = null
             scope.launch { tunnelManager.stop() }
         }
     }

@@ -25,7 +25,12 @@ class MixCapableTracker @Inject constructor() {
         mutex.withLock {
             val mixOk = peer.isMixCapable && peer.interfaceIsRf
             val stored = peer.copy(isMixCapable = mixOk)
-            peers[key(stored.meshId)] = stored
+            val k = key(stored.meshId)
+            if (k !in peers && peers.size >= MAX_PEERS) {
+                val oldest = peers.minByOrNull { it.value.lastSeenMs }?.key
+                if (oldest != null) peers.remove(oldest)
+            }
+            peers[k] = stored
             expireLocked()
             _snapshot.value = peers.values.toList()
         }
@@ -54,5 +59,6 @@ class MixCapableTracker @Inject constructor() {
 
     companion object {
         const val MAX_AGE_MS = 15 * 60 * 1000L
+        const val MAX_PEERS = 1000
     }
 }

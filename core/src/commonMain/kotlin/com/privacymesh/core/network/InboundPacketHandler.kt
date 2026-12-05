@@ -10,6 +10,15 @@ import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.wipe
 
 /**
+ * Local TUN/mesh ingest. Declared in :core so [InboundPacketHandler] does not
+ * depend on :tunnelCore (that module already depends on :core).
+ * [com.privacymesh.tunnel.MeshTunnelEngine] implements this.
+ */
+fun interface MeshLocalDelivery {
+    suspend fun ingestFromMesh(raw: ByteArray)
+}
+
+/**
  * Inbound mix pipeline. Failures (bad MAC, replay, low-order point) are
  * dropped silently — never propagated as errors that would leak timing.
  *
@@ -17,12 +26,20 @@ import com.privacymesh.core.util.wipe
  * → [ReplayCache.checkAndRemember] on success (losers of the race drop) → forward.
  */
 @Singleton
-class InboundPacketHandler @Inject constructor(
+class InboundPacketHandler(
     private val sphinx: SphinxLayer,
     private val replay: ReplayCache,
     private val keys: KeyManager,
     private val reticulum: ReticulumBridge,
+    private val engine: MeshLocalDelivery? = null,
 ) {
+    @Inject constructor(
+        sphinx: SphinxLayer,
+        replay: ReplayCache,
+        keys: KeyManager,
+        reticulum: ReticulumBridge,
+    ) : this(sphinx, replay, keys, reticulum, null)
+
     suspend fun handle(raw: ByteArray) {
         val packet = sphinx.decode(raw) ?: return
         val priv = when (val r = keys.identityX25519Private()) {
@@ -31,21 +48,28 @@ class InboundPacketHandler @Inject constructor(
         }
         try {
             val tag = sphinx.replayTag(priv, packet.alpha) ?: return
-            val epoch = epochDay()
-            if (replay.seen(tag, epoch)) return
-            when (val peeled = sphinx.processHop(priv, packet)) {
-                is AppResult.Failure -> return
-                is AppResult.Success -> {
-                    if (replay.checkAndRemember(tag, epoch)) return
-                    val us = keys.meshId().getOrNull()
-                    try {
-                        val dest = peeled.value.nextDestination
-                        if (us != null && dest.contentEquals(us)) return
-                        reticulum.send(dest, sphinx.encode(peeled.value.packet))
-                    } finally {
-                        us?.wipe()
+            try {
+                val epoch = epochDay()
+                if (replay.seen(tag, epoch)) return
+                when (val peeled = sphinx.processHop(priv, packet)) {
+                    is AppResult.Failure -> return
+                    is AppResult.Success -> {
+                        if (replay.checkAndRemember(tag, epoch)) return
+                        val us = keys.meshId().getOrNull()
+                        try {
+                            val dest = peeled.value.nextDestination
+                            if (us != null && dest.contentEquals(us)) {
+                                engine?.ingestFromMesh(sphinx.encode(peeled.value.packet))
+                            } else {
+                                reticulum.send(dest, sphinx.encode(peeled.value.packet))
+                            }
+                        } finally {
+                            us?.wipe()
+                        }
                     }
                 }
+            } finally {
+                tag.fill(0)
             }
         } finally {
             priv.wipe()

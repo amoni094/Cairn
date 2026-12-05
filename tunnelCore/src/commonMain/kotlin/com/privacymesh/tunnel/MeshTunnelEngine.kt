@@ -1,6 +1,7 @@
 package com.privacymesh.tunnel
 
 import com.privacymesh.core.network.BearerManager
+import com.privacymesh.core.network.MeshLocalDelivery
 import com.privacymesh.core.routing.PathSelector
 import com.privacymesh.core.routing.RoutingProfile
 import kotlinx.coroutines.CoroutineScope
@@ -104,7 +105,7 @@ class MeshTunnelEngine(
     private val bearerManager: BearerManager? = null,
     private val pathSelector: PathSelector? = null,
     private val sessions: TunnelSessionTable = TunnelSessionTable(),
-) {
+) : MeshLocalDelivery {
     /** Platform callback that writes IPv4 bytes onto the TUN fd. */
     var tunWriter: TunWriter? = null
 
@@ -141,7 +142,7 @@ class MeshTunnelEngine(
      * Ingest a mesh-layer frame: unwrap, look up the NAT session, write to TUN.
      * Unknown sessions and truncated frames are dropped.
      */
-    suspend fun ingestFromMesh(raw: ByteArray) {
+    override suspend fun ingestFromMesh(raw: ByteArray) {
         val decoded = MeshTunnelFrame.decode(raw) ?: return
         sessions.get(decoded.sessionId) ?: return
         tunWriter?.write(decoded.payload)
