@@ -259,9 +259,59 @@ internal object PosixLibC {
     interface Lib : Library {
         fun read(fd: Int, buf: ByteArray, count: Int): Int
         fun write(fd: Int, buf: ByteArray, count: Int): Int
+        fun open(path: String, flags: Int): Int
+        fun close(fd: Int): Int
     }
 
     val INSTANCE: Lib by lazy { Native.load("c", Lib::class.java) }
+}
+
+/**
+ * macOS `/dev/utunN` allocator. Tries `utun0`–`utun9` via POSIX `open`, then
+ * assigns address/MTU with `ifconfig` (best-effort; needs root or entitlement).
+ */
+object MacosTun : PlatformTun() {
+    override fun open(name: String, address: String, prefixLen: Int, mtu: Int): TunHandle {
+        var fd = -1
+        var tunName = "error"
+        for (i in 0..9) {
+            val f = PosixLibC.INSTANCE.open("/dev/utun$i", 2)
+            if (f >= 0) {
+                fd = f
+                tunName = "utun$i"
+                break
+            }
+        }
+        if (fd < 0) {
+            println("MacosTun: could not open any /dev/utunN (need root or network entitlement)")
+            return TunHandle(-1, "error")
+        }
+        configureIface(tunName, address, prefixLen, mtu)
+        return TunHandle(fd, tunName)
+    }
+
+    override fun close(handle: TunHandle) {
+        if (handle.fd >= 0) PosixLibC.INSTANCE.close(handle.fd)
+    }
+
+    private fun configureIface(ifName: String, address: String, prefixLen: Int, mtu: Int) {
+        val mask = prefixLenToMask(prefixLen)
+        runCatching {
+            ProcessBuilder("ifconfig", ifName, address, address, "netmask", mask,
+                "mtu", mtu.toString(), "up")
+                .redirectErrorStream(true).start().waitFor()
+        }.onFailure { println("MacosTun: ifconfig failed: $it") }
+    }
+
+    private fun prefixLenToMask(prefixLen: Int): String {
+        val bits = prefixLen.coerceIn(0, 32)
+        val n = if (bits == 0) 0 else -1 shl (32 - bits)
+        val b0 = (n ushr 24) and 0xff
+        val b1 = (n ushr 16) and 0xff
+        val b2 = (n ushr 8) and 0xff
+        val b3 = n and 0xff
+        return "$b0.$b1.$b2.$b3"
+    }
 }
 
 /**
