@@ -24,9 +24,10 @@ import kotlinx.coroutines.withContext
  *   [49..50] jurisdictionLen (uint16 big-endian), 0 if not internet-capable
  *   [51..51+jurisdictionLen-1] jurisdiction ISO country code (ASCII, max 8 chars)
  *   [51+jurisdictionLen..51+jurisdictionLen+31] relayPublicKey (32 bytes X25519, present iff INTERNET_CAPABLE)
- *
- * TODO: replace with the librns announce callback format once ReticulumBridge ships.
  */
+// Wire layout is the Phase 1 announce format (see field constants below).
+// ReticulumBridge.onAnnounceReceived dispatches raw bytes here via MeshDaemon.wireInbound().
+// When librns ships a richer announce structure, update parse() and the field constants.
 @Singleton
 class AnnounceHandler @Inject constructor(
     private val tracker: MixCapableTracker,

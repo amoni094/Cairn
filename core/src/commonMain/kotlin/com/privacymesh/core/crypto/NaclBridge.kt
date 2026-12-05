@@ -12,9 +12,11 @@ import com.sun.jna.Pointer
 /**
  * JNA facade over libsodium. [librns.so] / libsodium are not in this tree yet;
  * calls fall back to a software path and log once.
- *
- * TODO: load sodium from jniLibs when the NDK artefact is published.
  */
+// Android: libsodium.so ships in jniLibs/ and is loaded via System.loadLibrary.
+// JVM desktop: JNA searches PATH / LD_LIBRARY_PATH for libsodium.so / libsodium.dylib / sodium.dll.
+// If absent on desktop, x25519/x25519Base fall back to the pure-Kotlin Curve25519 impl;
+// ed25519KeyPairFromSeed throws (identity generation requires the native library).
 @Singleton
 class NaclBridge @Inject constructor() {
 

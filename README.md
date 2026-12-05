@@ -174,6 +174,39 @@ communication in a life-safety situation.
 
 ---
 
+## Threat model and endpoint guidance
+
+PrivacyMesh's security guarantees live at the network layer. Sphinx routing
+hides who is communicating with whom — a relay node that is fully compromised
+cannot read message content or learn sender/recipient identity. It only knows
+it relayed ciphertext at a given moment.
+
+Against a nation-state adversary (Pegasus-class exploits, full OS compromise),
+a phone cannot be trusted as a secure endpoint. Decrypted content on a
+compromised phone is readable.
+
+A compromised phone is still a useful and safe relay node. It forwards
+Sphinx-wrapped packets it cannot decrypt. Network-layer privacy guarantees
+hold regardless of endpoint compromise.
+
+Recommended setup: install PrivacyMesh on both phone and PC. Use the phone as
+a relay node — it extends mesh coverage over BLE, WiFi Direct, and LoRa without
+internet. For sensitive communication, use the desktop client on a PC you have
+more confidence in.
+
+Degraded mode (phone as endpoint): if the network is down and the phone is the
+only available device, using it as an endpoint is acceptable when availability
+matters more than content confidentiality — for example, coordinating during
+an outage where the adversary is infrastructure failure rather than a targeted
+attacker.
+
+The protocol makes no assumptions about endpoint trustworthiness. Applications
+built on PrivacyMesh should implement their own endpoint security
+(hardware-backed keys, ephemeral display, no plaintext on disk) according to
+their threat model.
+
+---
+
 ## Relay defaults
 
 Mesh relay defaults **on** — the app relays traffic for other mesh nodes by default,
