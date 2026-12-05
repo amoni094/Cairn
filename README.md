@@ -165,6 +165,12 @@ communication in a life-safety situation.
 - A backdoored OS, compromised JVM, or unlocked stolen device can unwrap keys.
   Keystore/PKCS12 raises the bar against filesystem theft; it does not protect
   against a malicious kernel or OEM backdoor.
+- No bootstrap or rendezvous mechanism exists yet. Nodes discover each other
+  automatically on the same LAN (mDNS) and within BLE/WiFi Direct/LoRa range,
+  but geographically separated nodes cannot find each other without internet
+  and a shared bootstrap server. A lightweight announce-relay bootstrap server
+  is planned; until then, the internet bearer requires out-of-band peer address
+  exchange.
 
 ---
 
@@ -279,3 +285,13 @@ network. Cost is roughly AU$80–120.
   a device
 - Wired backhaul — if the router has a wired uplink to another router or building,
   that link is available as a bearer
+
+---
+
+## Peer discovery and bootstrap (planned)
+
+mDNS discovery is link-local — it does not cross router boundaries. BLE and WiFi Direct discover physically nearby nodes. For nodes on different LANs that are not in radio range, a bootstrap/rendezvous mechanism is needed.
+
+Planned: a lightweight bootstrap server that nodes contact on startup to exchange peer announce records. Until this ships, the internet bearer requires out-of-band peer address exchange (share a peer's address manually). The bootstrap server will be an optional component — the mesh works without it on LAN and RF bearers.
+
+Users who want to relay for others outside their LAN today: run the desktop app on a machine with a public IP or behind port forwarding, share the address manually with peers.
