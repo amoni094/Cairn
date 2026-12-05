@@ -140,6 +140,8 @@ final class ReplayCache {
             if let handle { sqlite3_close(handle) }
             return
         }
+        sqlite3_exec(handle, "PRAGMA journal_mode=WAL", nil, nil, nil)
+        sqlite3_exec(handle, "PRAGMA synchronous=NORMAL", nil, nil, nil)
         sqlite3_busy_timeout(handle, 1000)
         let sql = "CREATE TABLE IF NOT EXISTS replay_tags (tag BLOB PRIMARY KEY, inserted_at INTEGER NOT NULL)"
         guard sqlite3_exec(handle, sql, nil, nil, nil) == SQLITE_OK else {

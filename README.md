@@ -128,6 +128,8 @@ Minimum Android API: 26. JVM minimum: JDK 17.
 - First run: `sudo privacymesh-install-helper` (installs setuid TUN helper, one-time)
 - Then: `privacymesh` (no sudo needed after helper install)
 - Or as a background service: `sudo systemctl enable --now privacymesh`
+- From a source/release tree: `sudo bash packaging/linux/install.sh` (prompts before the setuid TUN helper build)
+- Unattended/CI: `sudo bash packaging/linux/install.sh -y` (also auto-accepts when stdin is not a terminal)
 
 **macOS:**
 - Download `PrivacyMesh-0.1.0.dmg` from GitHub Releases

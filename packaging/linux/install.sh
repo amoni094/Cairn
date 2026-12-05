@@ -1,5 +1,9 @@
 #!/bin/bash
 set -e
+AUTO_YES=0
+for arg in "$@"; do
+    case $arg in -y|--yes) AUTO_YES=1 ;; esac
+done
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 # Install the app
@@ -21,8 +25,10 @@ if command -v gcc &>/dev/null; then
     TUN_HELPER_SHA=$(sha256sum "$SCRIPT_DIR/tun-helper.c" | awk '{print $1}')
     echo "tun-helper.c SHA256: $TUN_HELPER_SHA"
     echo "Verify this matches the value in CHECKSUMS.txt before continuing."
-    read -r -p "Continue? [y/N] " confirm
-    if [[ ! $confirm =~ ^[Yy]$ ]]; then echo "Aborted."; exit 1; fi
+    if [[ "$AUTO_YES" != "1" ]] && [ -t 0 ]; then
+        read -r -p "Continue? [y/N] " confirm
+        if [[ ! $confirm =~ ^[Yy]$ ]]; then echo "Aborted."; exit 1; fi
+    fi
     echo "Building TUN helper..."
     gcc -O2 -o /usr/local/bin/privacymesh-tun-helper "$SCRIPT_DIR/tun-helper.c"
     chown root:root /usr/local/bin/privacymesh-tun-helper
