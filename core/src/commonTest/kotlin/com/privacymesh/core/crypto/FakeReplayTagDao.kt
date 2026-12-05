@@ -13,6 +13,8 @@ internal class FakeReplayTagDao : ReplayTagDao {
 
     override suspend fun allHashes(): List<ByteArray> = rows.map { it.tagHash }
 
+    override suspend fun allTags(): List<ByteArray> = allHashes()
+
     override suspend fun count(tagHash: ByteArray): Int =
         rows.count { it.tagHash.constantTimeEquals(tagHash) }
 

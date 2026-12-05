@@ -34,6 +34,28 @@ expect class KeyManager(nacl: NaclBridge, filesDirPath: String) {
     suspend fun identityX25519Public(): AppResult<ByteArray>
 
     /**
+     * Rotating mix-hop X25519 private scalar. Distinct from the identity key
+     * so a mix compromise does not decrypt past hops. Wipe after use.
+     */
+    suspend fun mixX25519Private(): AppResult<ByteArray>
+
+    /**
+     * Current mix-hop X25519 public key (32 bytes). Announced as mixPublicKey.
+     */
+    fun mixX25519Public(): ByteArray
+
+    /**
+     * Generate a new mix X25519 pair, persist it, and notify rotation listeners
+     * (replay-cache wipe). Called every 4 hours.
+     */
+    suspend fun rotateMixKey(): AppResult<Unit>
+
+    /**
+     * Detached Ed25519 signature over [message] using the identity seed.
+     */
+    suspend fun ed25519Sign(message: ByteArray): AppResult<ByteArray>
+
+    /**
      * 16-byte RNS destination hash: first 16 bytes of SHA-256(Ed25519 public key).
      * Do not log this value.
      */

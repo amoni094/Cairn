@@ -6,6 +6,7 @@ import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.network.ReticulumBridge
 import com.privacymesh.core.routing.PathSelector
+import com.privacymesh.core.routing.LoopProbeTracker
 import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
@@ -35,6 +36,7 @@ class DraftQueue @Inject constructor(
     private val keys: KeyManager,
     private val preferences: MeshPreferences,
     private val tracker: MixCapableTracker,
+    private val loopProbes: LoopProbeTracker,
 ) {
     private val mutex = Mutex()
 
@@ -134,8 +136,8 @@ class DraftQueue @Inject constructor(
             PathSelector.CandidateHop(
                 peer = peer,
                 inboundBearer = peer.inboundBearer,
-                estimatedRttMs = DEFAULT_ESTIMATED_RTT_MS,
-                loopFailRate = 0.0,
+                estimatedRttMs = loopProbes.rttP99Ms(peer.meshId),
+                loopFailRate = loopProbes.failRate(peer.meshId),
                 geographicRegion = peer.jurisdiction ?: UNKNOWN_REGION,
                 rfNeighbourhood = peer.rfNeighbourhood,
                 inviteLineage = peer.inviteLineage,
@@ -164,15 +166,12 @@ class DraftQueue @Inject constructor(
                     // hop[i].destinationHash is the next relay (or the LXMF recipient on the last hop).
                     // Send the wrapped packet to hop[0]'s meshId, not hop[0].destinationHash.
                     val firstHopDest = selectedHops.first().peer.meshId.copyOf(SphinxLayer.DEST_LEN)
+                    val hopMeshIds = selectedHops.map { it.peer.meshId }
+                    val dests = sphinxHopDestinations(hopMeshIds, destinationMeshId)
                     val routedHops = selectedHops.mapIndexed { i, selectedHop ->
-                        val nextDest = if (i < selectedHops.size - 1) {
-                            selectedHops[i + 1].peer.meshId
-                        } else {
-                            destinationMeshId
-                        }
                         SphinxLayer.MixHop(
                             publicKey = selectedHop.peer.mixPublicKey,
-                            destinationHash = nextDest.copyOf(SphinxLayer.DEST_LEN),
+                            destinationHash = dests[i],
                             delayBucket = RoutingProfile.MAX_PRIVACY.sampleDelayBucket(),
                         )
                     }
@@ -207,5 +206,19 @@ class DraftQueue @Inject constructor(
         const val TTL_MS = 7L * 24 * 3600 * 1000
         const val DEFAULT_ESTIMATED_RTT_MS = 50L
         const val UNKNOWN_REGION = "UN"
+
+        /**
+         * hop[i] forwards to hop[i+1]; last hop forwards to the LXMF recipient.
+         * The packet itself is sent to hop[0].meshId, not hop[0]'s destinationHash.
+         */
+        internal fun sphinxHopDestinations(
+            hopMeshIds: List<ByteArray>,
+            recipientMeshId: ByteArray,
+        ): List<ByteArray> {
+            return hopMeshIds.mapIndexed { i, _ ->
+                val dest = if (i < hopMeshIds.lastIndex) hopMeshIds[i + 1] else recipientMeshId
+                dest.copyOf(SphinxLayer.DEST_LEN)
+            }
+        }
     }
 }

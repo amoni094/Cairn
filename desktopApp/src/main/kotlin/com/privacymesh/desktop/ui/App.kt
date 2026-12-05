@@ -15,6 +15,7 @@ import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.routing.PathSelector
+import com.privacymesh.core.routing.LoopProbeTracker
 import com.privacymesh.core.routing.RouteProposal
 import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
@@ -42,6 +43,7 @@ fun App(onClose: () -> Unit) {
     val sphinx = remember { koin.get<SphinxLayer>() }
     val tracker = remember { koin.get<MixCapableTracker>() }
     val keyManager = remember { koin.get<KeyManager>() }
+    val loopProbes = remember { koin.get<LoopProbeTracker>() }
     val scope = rememberCoroutineScope()
     var screen by remember { mutableStateOf<DesktopScreen>(DesktopScreen.Tunnel) }
     var pendingProposal by remember { mutableStateOf<RouteProposal?>(null) }
@@ -54,7 +56,7 @@ fun App(onClose: () -> Unit) {
         meshEngine.onFrameReady = { frame ->
             scope.launch {
                 if (meshEngine.routingProfile == RoutingProfile.MAX_PRIVACY) {
-                    sphinxWrapAndSend(frame, sphinx, tracker, pathSelector, daemon.bearers, keyManager)
+                    sphinxWrapAndSend(frame, sphinx, tracker, pathSelector, daemon.bearers, keyManager, loopProbes)
                 } else {
                     // BALANCED / INTERNET_DOWN_RELAY: best-effort direct send, no Sphinx
                     daemon.bearers.sendOnAll(ByteArray(SphinxLayer.DEST_LEN), frame)
@@ -142,6 +144,7 @@ private suspend fun sphinxWrapAndSend(
     pathSelector: PathSelector,
     bearers: BearerManager,
     keyManager: KeyManager,
+    loopProbes: LoopProbeTracker,
 ) {
     val peers = tracker.mixSet()
     if (peers.isEmpty()) {
@@ -152,8 +155,8 @@ private suspend fun sphinxWrapAndSend(
         PathSelector.CandidateHop(
             peer = peer,
             inboundBearer = peer.inboundBearer,
-            estimatedRttMs = 50L,
-            loopFailRate = 0.0,
+            estimatedRttMs = loopProbes.rttP99Ms(peer.meshId),
+            loopFailRate = loopProbes.failRate(peer.meshId),
             geographicRegion = peer.jurisdiction ?: "UN",
             rfNeighbourhood = peer.rfNeighbourhood,
             inviteLineage = peer.inviteLineage,

@@ -20,6 +20,7 @@ import com.privacymesh.core.routing.AdvancedRoutingConfig
 import com.privacymesh.core.routing.BearerDiversityScorer
 import com.privacymesh.core.routing.CompellabilityScorer
 import com.privacymesh.core.routing.PathSelector
+import com.privacymesh.core.routing.LoopProbeTracker
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.wipe
 import com.privacymesh.desktop.bearers.TcpBearerManager
@@ -52,6 +53,7 @@ object DesktopModule {
         single<MeshPreferences> { FileMeshPreferences(configDir()) }
         single { openEncryptedDatabase(get(), configDir().absolutePath) }
         single { MixCapableTracker() }
+        single { LoopProbeTracker() }
         single { CompellabilityScorer() }
         single { BearerDiversityScorer() }
         single { AdvancedRoutingConfig.DEFAULT }
@@ -65,8 +67,8 @@ object DesktopModule {
         single { ReplayCache(get()) }
         single { ConversationManager(get()) }
         single { MessageRepository(get()) }
-        single { DraftQueue(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
-        single { AnnounceHandler(get(), get(), get()) }
+        single { DraftQueue(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+        single { AnnounceHandler(get(), get(), get(), get()) }
         single { ReticulumBridge(isLowRam = false) }
         single { TcpBearerManager() }
         single { TorBearerManager() }

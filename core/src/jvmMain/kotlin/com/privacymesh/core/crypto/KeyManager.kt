@@ -37,6 +37,9 @@ actual class KeyManager actual constructor(
     @Volatile
     private var cachedPassphrase: ByteArray? = null
 
+    @Volatile
+    private var cachedMixPublic: ByteArray? = null
+
     private val rotationListeners = java.util.concurrent.CopyOnWriteArrayList<suspend () -> Unit>()
 
     private fun defaultConfigDir(): String {
@@ -147,6 +150,44 @@ actual class KeyManager actual constructor(
         }
     }
 
+    private fun loadOrCreateMixPrivate(): AppResult<ByteArray> {
+        return try {
+            val store = loadOrCreateStore()
+            val password = masterPassword()
+            try {
+                val key = store.getKey(ALIAS_MIX, password)
+                if (key is SecretKey) {
+                    val encoded = key.encoded
+                    if (encoded.size != MIX_KEY_BYTES) {
+                        encoded.wipe()
+                        return AppResult.Failure("stored mix key length mismatch")
+                    }
+                    return AppResult.Success(encoded)
+                }
+                val encoded = ByteArray(MIX_KEY_BYTES)
+                SecureRandom().nextBytes(encoded)
+                nacl.clampX25519(encoded)
+                val entry = KeyStore.SecretKeyEntry(SecretKeySpec(encoded, "AES"))
+                store.setEntry(ALIAS_MIX, entry, KeyStore.PasswordProtection(password))
+                persist(store, password)
+                cachedMixPublic = nacl.x25519Base(encoded)
+                AppResult.Success(encoded)
+            } finally {
+                password.fill('\u0000')
+            }
+        } catch (t: Throwable) {
+            AppResult.Failure("PKCS12 mix unwrap failed", t)
+        }
+    }
+
+    private suspend fun notifyRotation() {
+        rotationListeners.forEach {
+            runCatching { it() }.onFailure { e ->
+                SecureLog.e(TAG, "rotationListener threw", e)
+            }
+        }
+    }
+
     private suspend fun <T> withSeed(block: (ByteArray) -> AppResult<T>): AppResult<T> {
         val seed = when (val r = unwrapOrCreate(ALIAS_SEED, IdentityDerivation.SEED_BYTES)) {
             is AppResult.Success -> r.value
@@ -177,6 +218,70 @@ actual class KeyManager actual constructor(
         }
     }
 
+    actual suspend fun mixX25519Private(): AppResult<ByteArray> = loadOrCreateMixPrivate()
+
+    actual fun mixX25519Public(): ByteArray {
+        cachedMixPublic?.let { return it.copyOf() }
+        val priv = when (val r = loadOrCreateMixPrivate()) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> return ByteArray(MIX_KEY_BYTES)
+        }
+        return try {
+            val pub = nacl.x25519Base(priv)
+            cachedMixPublic = pub
+            pub.copyOf()
+        } finally {
+            priv.wipe()
+        }
+    }
+
+    actual suspend fun rotateMixKey(): AppResult<Unit> {
+        return try {
+            val store = loadOrCreateStore()
+            val password = masterPassword()
+            val fresh = ByteArray(MIX_KEY_BYTES)
+            SecureRandom().nextBytes(fresh)
+            nacl.clampX25519(fresh)
+            try {
+                store.setEntry(
+                    ALIAS_MIX,
+                    KeyStore.SecretKeyEntry(SecretKeySpec(fresh, "AES")),
+                    KeyStore.PasswordProtection(password),
+                )
+                persist(store, password)
+                cachedMixPublic = nacl.x25519Base(fresh)
+            } finally {
+                fresh.wipe()
+                password.fill('\u0000')
+            }
+            notifyRotation()
+            SecureLog.i(TAG) { "mix epoch key rotated" }
+            AppResult.Success(Unit)
+        } catch (t: Throwable) {
+            AppResult.Failure("mix rotate failed", t)
+        }
+    }
+
+    actual suspend fun ed25519Sign(message: ByteArray): AppResult<ByteArray> =
+        withSeed { seed ->
+            try {
+                val (pk, sk) = nacl.ed25519KeyPairFromSeed(seed)
+                try {
+                    val sig = nacl.ed25519Sign(message, sk)
+                    if (sig.size != 64) {
+                        AppResult.Failure("Ed25519 sign unavailable")
+                    } else {
+                        AppResult.Success(sig)
+                    }
+                } finally {
+                    pk.wipe()
+                    sk.wipe()
+                }
+            } catch (t: Throwable) {
+                AppResult.Failure("Ed25519 sign failed", t)
+            }
+        }
+
     actual suspend fun meshId(): AppResult<ByteArray> {
         val pub = when (val r = identityPublicKey()) {
             is AppResult.Success -> r.value
@@ -206,6 +311,7 @@ actual class KeyManager actual constructor(
     actual fun wipeSessionKeys() {
         cachedPassphrase?.wipe()
         cachedPassphrase = null
+        cachedMixPublic = null
     }
 
     actual fun registerRotationListener(fn: suspend () -> Unit) {
@@ -239,11 +345,8 @@ actual class KeyManager actual constructor(
                 password.fill('\u0000')
             }
             SecureLog.i(TAG) { "identity rotated" }
-            rotationListeners.forEach {
-                runCatching { it() }.onFailure { e ->
-                    SecureLog.e(TAG, "rotationListener threw", e)
-                }
-            }
+            notifyRotation()
+            rotateMixKey()
             AppResult.Success(Unit)
         } catch (t: Throwable) {
             AppResult.Failure("rotate failed", t)
@@ -257,5 +360,7 @@ actual class KeyManager actual constructor(
         private const val MASTER_BYTES = 32
         private const val ALIAS_SEED = "identity_seed"
         private const val ALIAS_DB = "db_passphrase"
+        private const val ALIAS_MIX = "mix_x25519"
+        private const val MIX_KEY_BYTES = 32
     }
 }

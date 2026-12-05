@@ -3,9 +3,11 @@ package com.privacymesh.core.relay
 import com.privacymesh.core.crypto.Curve25519
 import com.privacymesh.core.crypto.HkdfSha256
 import com.privacymesh.core.network.MixCapableTracker
+import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
 import java.security.SecureRandom
+import kotlin.random.Random
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
@@ -106,7 +108,7 @@ class InternetRelayProtocol @Inject constructor(
             } else {
                 _discovery.value = Discovery.Waiting(elapsed)
             }
-            delay(retryMs)
+            delay(retryMs + Random.nextLong(0L, retryMs.coerceAtLeast(1L)))
         }
     }
 
@@ -117,7 +119,7 @@ class InternetRelayProtocol @Inject constructor(
             if (relayPk.size != X25519_LEN) return@mapNotNull null
             InternetCapableNode(
                 meshId = peer.meshId,
-                jurisdiction = peer.jurisdiction ?: UNKNOWN_JURISDICTION,
+                jurisdiction = peer.jurisdiction?.takeIf { it.isNotBlank() } ?: UNKNOWN_JURISDICTION,
                 bandwidthKbps = peer.bandwidthKbps,
                 relayPort = RELAY_PORT,
                 relayPublicKey = relayPk,
@@ -141,12 +143,14 @@ class InternetRelayProtocol @Inject constructor(
         private const val RELAY_PORT = 7777
         private const val NOTIFY_TIMEOUT_MS = 15 * 60_000L
         private const val RETRY_MS = 5 * 60_000L
-        private const val UNKNOWN_JURISDICTION = "UN"
+        /** Null/blank peer jurisdiction is untrusted, not the ISO "UN" code. */
+        private const val UNKNOWN_JURISDICTION = "UNKNOWN"
         private const val PENALTY_HIGH_RESISTANCE = 10
         private const val PENALTY_UNKNOWN = 50
         private const val PENALTY_NEUTRAL = 30
         private const val PENALTY_FOURTEEN_EYES = 60
         private const val PENALTY_FIVE_EYES = 85
+        private val AU_EXTERNAL_TERRITORIES = setOf("CX", "CC", "NF", "HM")
 
         private fun gcm(key: ByteArray, nonce: ByteArray, mode: Int): Cipher {
             val cipher = Cipher.getInstance(TRANSFORMATION)
@@ -156,13 +160,34 @@ class InternetRelayProtocol @Inject constructor(
 
         /**
          * Hard-reject AU exits (spec §14b Profile 3). Lower penalty = preferred.
+         * Uniform sample from the best quartile avoids PoA herding.
          * Exposed for tests; not a complete legal database — self-reported by relay.
          */
-        internal fun pickNode(pool: List<InternetCapableNode>): InternetCapableNode? {
-            return pool
+        internal fun pickNode(
+            pool: List<InternetCapableNode>,
+            profile: RoutingProfile = RoutingProfile.INTERNET_DOWN_RELAY,
+        ): InternetCapableNode? {
+            val candidates = pool
                 .filter { it.relayPublicKey.size == X25519_LEN }
-                .filterNot { it.jurisdiction.equals("AU", ignoreCase = true) }
-                .minByOrNull { jurisdictionPenalty(it.jurisdiction) }
+                .filterNot { isAu(it.jurisdiction) }
+                .filter { allowedJurisdiction(profile, it.jurisdiction) }
+            if (candidates.isEmpty()) return null
+            val sorted = candidates.sortedBy { jurisdictionPenalty(it.jurisdiction) }
+            val topQuartile = sorted.take((sorted.size / 4).coerceAtLeast(1))
+            return topQuartile.random()
+        }
+
+        private fun allowedJurisdiction(profile: RoutingProfile, jurisdiction: String): Boolean {
+            val unknown = jurisdiction.isBlank() ||
+                jurisdiction.equals("UN", ignoreCase = true) ||
+                jurisdiction.equals("UNKNOWN", ignoreCase = true)
+            if (profile == RoutingProfile.MAX_PRIVACY && unknown) return false
+            return true
+        }
+
+        private fun isAu(code: String?): Boolean {
+            val c = code?.uppercase() ?: return false
+            return c == "AU" || c.startsWith("AU-") || c == "AUS" || c in AU_EXTERNAL_TERRITORIES
         }
 
         /**
@@ -175,7 +200,7 @@ class InternetRelayProtocol @Inject constructor(
             "DE", "FR", "NL", "SE", "NO", "DK",
             "BE", "IT", "ES", "PT", "PL" -> PENALTY_FOURTEEN_EYES
             "CH", "IS" -> PENALTY_HIGH_RESISTANCE
-            null, "UN" -> PENALTY_UNKNOWN
+            null, "UN", "UNKNOWN" -> PENALTY_UNKNOWN
             else -> PENALTY_NEUTRAL
         }
     }

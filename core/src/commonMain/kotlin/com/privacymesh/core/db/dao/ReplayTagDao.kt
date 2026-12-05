@@ -6,6 +6,7 @@ import com.privacymesh.core.db.entities.ReplayTagEntity
 interface ReplayTagDao {
     suspend fun tagsForEpoch(epoch: Long): List<ByteArray>
     suspend fun allHashes(): List<ByteArray>
+    suspend fun allTags(): List<ByteArray>
     suspend fun count(tagHash: ByteArray): Int
     suspend fun insert(tag: ReplayTagEntity): Long
     suspend fun deleteOlderThan(epoch: Long)

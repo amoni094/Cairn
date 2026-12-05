@@ -24,10 +24,27 @@ class NaclBridge @Inject constructor() {
     interface Sodium : Library {
         fun sodium_init(): Int
         fun crypto_sign_ed25519_seed_keypair(pk: ByteArray, sk: ByteArray, seed: ByteArray): Int
+        fun crypto_sign_ed25519_detached(
+            sig: ByteArray,
+            siglen: LongByReference?,
+            m: ByteArray,
+            mlen: Long,
+            sk: ByteArray,
+        ): Int
+        fun crypto_sign_ed25519_verify_detached(
+            sig: ByteArray,
+            m: ByteArray,
+            mlen: Long,
+            pk: ByteArray,
+        ): Int
         fun crypto_scalarmult_curve25519(q: ByteArray, n: ByteArray, p: ByteArray): Int
         fun crypto_scalarmult_curve25519_base(q: ByteArray, n: ByteArray): Int
         fun sodium_memzero(pnt: Pointer, len: Int)
     }
+
+    /** True when libsodium can check Ed25519 announce signatures. */
+    val canVerifyAnnounces: Boolean
+        get() = native != null
 
     @Volatile
     private var native: Sodium? = null
@@ -111,6 +128,47 @@ class NaclBridge @Inject constructor() {
         } catch (t: Throwable) {
             AppResult.Failure("Ed25519 unavailable", t)
         }
+    }
+
+    /**
+     * Detached Ed25519 signature (64 bytes). Empty array if libsodium is missing
+     * or the call fails — callers must fail closed on encode.
+     */
+    fun ed25519Sign(message: ByteArray, secretKey: ByteArray): ByteArray {
+        require(secretKey.size == 64) { "Ed25519 secret key must be 64 bytes" }
+        val n = native
+        if (n == null) {
+            stub("ed25519Sign")
+            return ByteArray(0)
+        }
+        val sig = ByteArray(64)
+        val rc = n.crypto_sign_ed25519_detached(
+            sig,
+            LongByReference(),
+            message,
+            message.size.toLong(),
+            secretKey,
+        )
+        return if (rc == 0) sig else ByteArray(0)
+    }
+
+    /**
+     * Verify a detached Ed25519 signature. Returns false if libsodium is
+     * missing — [AnnounceHandler] fail-opens in that case via [canVerifyAnnounces].
+     */
+    fun ed25519Verify(message: ByteArray, signature: ByteArray, publicKey: ByteArray): Boolean {
+        if (signature.size != 64 || publicKey.size != 32) return false
+        val n = native
+        if (n == null) {
+            stub("ed25519Verify")
+            return false
+        }
+        return n.crypto_sign_ed25519_verify_detached(
+            signature,
+            message,
+            message.size.toLong(),
+            publicKey,
+        ) == 0
     }
 
     private fun stub(op: String) {

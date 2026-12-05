@@ -14,6 +14,8 @@ internal class JvmReplayTagDao(
     override suspend fun allHashes(): List<ByteArray> =
         db.queryList("SELECT tag_hash FROM $TABLE") { it.getBytes(1) }
 
+    override suspend fun allTags(): List<ByteArray> = allHashes()
+
     override suspend fun count(tagHash: ByteArray): Int =
         db.queryInt("SELECT COUNT(*) FROM $TABLE WHERE tag_hash=?") { it.setBytes(1, tagHash) }
 

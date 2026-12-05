@@ -77,6 +77,8 @@ class DesktopDaemon(
                 draftQueue.flushQueued()
             }
             if (booted.isSuccess) {
+                started.launch { rotateMixKeyLoop() }
+                started.launch { sendSignedAnnounce() }
                 started.launch {
                     SecureLog.i(TAG) { "desktop daemon running" }
                 }
@@ -86,6 +88,25 @@ class DesktopDaemon(
             delay(delayMs + (delayMs * Random.nextDouble(0.0, 1.0)).toLong())
             delayMs = (delayMs * 2).coerceAtMost(60_000L)
         }
+    }
+
+    private suspend fun rotateMixKeyLoop() {
+        while (true) {
+            delay(MIX_ROTATE_MS)
+            runCatching { keys.rotateMixKey() }
+                .onFailure { SecureLog.w(TAG, "mix key rotation failed") }
+            runCatching { sendSignedAnnounce() }
+        }
+    }
+
+    private suspend fun sendSignedAnnounce() {
+        val payload = announces.buildSigned(
+            keys = keys,
+            isMixCapable = true,
+            isInternetCapable = false,
+        ) ?: return
+        bearers.sendOnAll(ByteArray(16), payload)
+        reticulum.announce()
     }
 
     suspend fun stop() = lifecycle.withLock {
@@ -111,5 +132,6 @@ class DesktopDaemon(
 
     companion object {
         private const val TAG = "DesktopDaemon"
+        private const val MIX_ROTATE_MS = 4L * 3600_000L
     }
 }

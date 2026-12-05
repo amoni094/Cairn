@@ -21,7 +21,7 @@ class ReplayCache @Inject constructor(
     private val dao: ReplayTagDao,
 ) {
     private val mutex = Mutex()
-    private val bloom = BooleanArray(BLOOM_M)
+    private val bloom = BooleanArray(BLOOM_BITS)
     private var tagCount = 0
     private var saturated = false
 
@@ -31,10 +31,7 @@ class ReplayCache @Inject constructor(
      */
     suspend fun warmup() = withContext(Dispatchers.IO) {
         mutex.withLock {
-            bloom.fill(false)
-            val hashes = dao.allHashes()
-            hashes.forEach { bloomInsert(it) }
-            tagCount = hashes.size
+            rebuildBloom()
             // Tags are pruned only on identity rotation (wipeOnKeyRotation)
             if (tagCount >= MAX_REPLAY_TAGS) {
                 saturated = true
@@ -75,14 +72,13 @@ class ReplayCache @Inject constructor(
     }
 
     /**
-     * Only [KeyManager.rotateIdentity] may call this.
+     * Called from KeyManager rotation listeners (identity or mix-epoch rotation).
      */
     suspend fun wipeOnKeyRotation() = withContext(Dispatchers.IO) {
         mutex.withLock {
-            bloom.fill(false)
-            tagCount = 0
-            saturated = false
             dao.wipeAll()
+            saturated = false
+            rebuildBloom()
         }
     }
 
@@ -111,37 +107,41 @@ class ReplayCache @Inject constructor(
         tagCount += 1
     }
 
+    private suspend fun rebuildBloom() {
+        bloom.fill(false)
+        val tags = dao.allTags()
+        tags.forEach { bloomInsert(it) }
+        tagCount = tags.size
+    }
+
     private fun bloomMaybe(tag: ByteArray): Boolean {
-        val (h1, h2, h3) = hashes(tag)
-        return bloom[h1] && bloom[h2] && bloom[h3]
+        return bloom[bloomBit1(tag)] && bloom[bloomBit2(tag)]
     }
 
     private fun bloomInsert(tag: ByteArray) {
-        val (h1, h2, h3) = hashes(tag)
-        bloom[h1] = true
-        bloom[h2] = true
-        bloom[h3] = true
+        bloom[bloomBit1(tag)] = true
+        bloom[bloomBit2(tag)] = true
     }
 
-    private fun hashes(tag: ByteArray): Triple<Int, Int, Int> {
-        var a = FNV_OFFSET_BASIS
-        var b = FNV_PRIME
-        for (byte in tag) {
-            a = a xor (byte.toInt() and 0xFF)
-            a *= b
-        }
-        val h1 = (a ushr 1).mod(BLOOM_M)
-        val h2 = (a ushr 8).mod(BLOOM_M)
-        val h3 = (a ushr 16).mod(BLOOM_M)
-        return Triple(h1, h2, h3)
+    private fun bloomBit1(tag: ByteArray): Int {
+        val h = HkdfSha256.hmacSha256(BLOOM_K1, tag)
+        return ((h[0].toInt() and 0xFF) or ((h[1].toInt() and 0xFF) shl 8)) % BLOOM_BITS
+    }
+
+    private fun bloomBit2(tag: ByteArray): Int {
+        val h = HkdfSha256.hmacSha256(BLOOM_K2, tag)
+        return ((h[0].toInt() and 0xFF) or ((h[1].toInt() and 0xFF) shl 8)) % BLOOM_BITS
     }
 
     companion object {
         private const val TAG = "ReplayCache"
-        private const val BLOOM_M = 1 shl 16
+        private const val BLOOM_BITS = 1 shl 16
         private const val MAX_REPLAY_TAGS = 500_000
-        /** FNV-1a offset basis 0x811C9DC5 as a signed Int. */
-        private const val FNV_OFFSET_BASIS = -2128831035
-        private const val FNV_PRIME = 0x01000193
+        private val BLOOM_K1 = HkdfSha256.derive(
+            ByteArray(32) { 0x01 }, "replay-bloom-k1", 32,
+        )
+        private val BLOOM_K2 = HkdfSha256.derive(
+            ByteArray(32) { 0x02 }, "replay-bloom-k2", 32,
+        )
     }
 }

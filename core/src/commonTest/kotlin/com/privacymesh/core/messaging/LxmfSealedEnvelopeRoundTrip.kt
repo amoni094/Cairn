@@ -3,6 +3,7 @@ package com.privacymesh.core.messaging
 import com.privacymesh.core.crypto.Curve25519
 import com.privacymesh.core.util.AppResult
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertContentEquals
 import kotlin.test.assertTrue
 import kotlin.test.fail
@@ -115,5 +116,36 @@ class LxmfSealedEnvelopeRoundTrip {
             fail("openV2() threw on tampered ciphertext: $t")
         }
         assertTrue(opened is AppResult.Failure)
+    }
+
+    @Test
+    fun `v2 seal pads distinct short messages to the same bucket`() {
+        val envelope = LxmfSealedEnvelope()
+        val recipientPriv = Curve25519.generatePrivate()
+        val recipientPub = Curve25519.publicFromPrivate(recipientPriv)
+        val a = envelope.sealV2(recipientPub, ByteArray(10) { 1 })
+        val b = envelope.sealV2(recipientPub, ByteArray(20) { 2 })
+        assertTrue(a is AppResult.Success)
+        assertTrue(b is AppResult.Success)
+        assertEquals(
+            (a as AppResult.Success).value.ciphertext.size,
+            (b as AppResult.Success).value.ciphertext.size,
+        )
+        val opened = envelope.openV2(recipientPriv, a.value)
+        assertTrue(opened is AppResult.Success)
+        assertContentEquals(ByteArray(10) { 1 }, (opened as AppResult.Success).value)
+    }
+
+    @Test
+    fun `v2 seal round-trips payload with trailing zeros`() {
+        val envelope = LxmfSealedEnvelope()
+        val recipientPriv = Curve25519.generatePrivate()
+        val recipientPub = Curve25519.publicFromPrivate(recipientPriv)
+        val plaintext = byteArrayOf(1, 2, 0, 0)
+        val sealed = envelope.sealV2(recipientPub, plaintext)
+        assertTrue(sealed is AppResult.Success)
+        val opened = envelope.openV2(recipientPriv, (sealed as AppResult.Success).value)
+        assertTrue(opened is AppResult.Success)
+        assertContentEquals(plaintext, (opened as AppResult.Success).value)
     }
 }

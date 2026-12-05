@@ -1,6 +1,8 @@
 package com.privacymesh.core.relay
 
+import com.privacymesh.core.routing.RoutingProfile
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertNotNull
 
@@ -86,6 +88,46 @@ class InternetRelayProtocolTest {
         repeat(100) {
             val s = InternetRelayProtocol.pickNode(pool)
             assertNotNull(s, "At least one valid node exists")
+        }
+    }
+
+    @Test
+    fun `AU-NSW and AU territories are hard-rejected`() {
+        val pool = peers("AU-NSW", "AUS", "CX", "CH")
+        repeat(100) {
+            val selected = InternetRelayProtocol.pickNode(pool)
+            assertNotNull(selected)
+            assertEquals("CH", selected.jurisdiction)
+        }
+    }
+
+    @Test
+    fun `MAX_PRIVACY rejects unknown jurisdiction`() {
+        val onlyUnknown = peers("UNKNOWN", "UN", null)
+        assertNull(
+            InternetRelayProtocol.pickNode(onlyUnknown, RoutingProfile.MAX_PRIVACY),
+        )
+        val mixed = peers("UNKNOWN", "CH")
+        repeat(50) {
+            val selected = InternetRelayProtocol.pickNode(mixed, RoutingProfile.MAX_PRIVACY)
+            assertNotNull(selected)
+            assertEquals("CH", selected.jurisdiction)
+        }
+    }
+
+    @Test
+    fun `BALANCED allows unknown jurisdiction`() {
+        val pool = peers("UNKNOWN")
+        assertNotNull(InternetRelayProtocol.pickNode(pool, RoutingProfile.BALANCED))
+    }
+
+    @Test
+    fun `quartile sample stays inside best penalty band`() {
+        val pool = peers("CH", "CH", "CH", "CH", "US", "US", "US", "US")
+        repeat(200) {
+            val selected = InternetRelayProtocol.pickNode(pool)
+            assertNotNull(selected)
+            assertEquals("CH", selected.jurisdiction)
         }
     }
 }

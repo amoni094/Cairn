@@ -19,6 +19,7 @@ import com.privacymesh.core.network.InboundPacketHandler
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.routing.PathSelector
+import com.privacymesh.core.routing.LoopProbeTracker
 import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
@@ -55,6 +56,7 @@ class MeshVpnService : VpnService() {
     @Inject lateinit var tracker: MixCapableTracker
     @Inject lateinit var inboundHandler: InboundPacketHandler
     @Inject lateinit var keyManager: KeyManager
+    @Inject lateinit var loopProbes: LoopProbeTracker
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val engine by lazy { MeshTunnelEngine(scope, preferences.cachedProfile) }
@@ -179,8 +181,8 @@ class MeshVpnService : VpnService() {
             PathSelector.CandidateHop(
                 peer = peer,
                 inboundBearer = peer.inboundBearer,
-                estimatedRttMs = 50L,
-                loopFailRate = 0.0,
+                estimatedRttMs = loopProbes.rttP99Ms(peer.meshId),
+                loopFailRate = loopProbes.failRate(peer.meshId),
                 geographicRegion = peer.jurisdiction ?: "UN",
                 rfNeighbourhood = peer.rfNeighbourhood,
                 inviteLineage = peer.inviteLineage,

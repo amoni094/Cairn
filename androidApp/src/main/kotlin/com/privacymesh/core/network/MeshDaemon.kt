@@ -117,6 +117,8 @@ class MeshDaemon : Service() {
             if (started.isSuccess) {
                 restartAttempt = 0
                 updateNotification(preferences.profile())
+                scope.launch { rotateMixKeyLoop() }
+                scope.launch { sendSignedAnnounce() }
                 return
             }
             restartAttempt += 1
@@ -124,6 +126,25 @@ class MeshDaemon : Service() {
             delay(delayMs + (delayMs * Random.nextDouble(0.0, 1.0)).toLong())
             delayMs = (delayMs * 2).coerceAtMost(60_000L)
         }
+    }
+
+    private suspend fun rotateMixKeyLoop() {
+        while (true) {
+            delay(MIX_ROTATE_MS)
+            runCatching { keyManager.rotateMixKey() }
+                .onFailure { SecureLog.w(TAG, "mix key rotation failed") }
+            runCatching { sendSignedAnnounce() }
+        }
+    }
+
+    private suspend fun sendSignedAnnounce() {
+        val payload = announces.buildSigned(
+            keys = keyManager,
+            isMixCapable = true,
+            isInternetCapable = false,
+        ) ?: return
+        bearers.sendOnAll(ByteArray(16), payload)
+        reticulum.announce()
     }
 
     private fun wireInbound() {
@@ -208,6 +229,7 @@ class MeshDaemon : Service() {
         private const val TAG = "MeshDaemon"
         private const val CHANNEL_ID = "mesh_daemon"
         private const val NOTIF_ID = 7
+        private const val MIX_ROTATE_MS = 4L * 3600_000L
 
         fun start(context: Context) {
             val intent = Intent(context, MeshDaemon::class.java)

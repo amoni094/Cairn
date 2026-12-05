@@ -12,6 +12,8 @@ internal class AndroidReplayTagDao(
 
     override suspend fun allHashes(): List<ByteArray> = room.allHashes()
 
+    override suspend fun allTags(): List<ByteArray> = room.allHashes()
+
     override suspend fun count(tagHash: ByteArray): Int = room.count(tagHash)
 
     override suspend fun insert(tag: ReplayTagEntity): Long = room.insert(RoomReplayTag.from(tag))

@@ -2,6 +2,7 @@ package com.privacymesh.core.messaging
 
 import com.privacymesh.core.crypto.Curve25519
 import com.privacymesh.core.crypto.HkdfSha256
+import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.util.AppResult
 import java.security.SecureRandom
 import javax.crypto.Cipher
@@ -51,7 +52,8 @@ class LxmfSealedEnvelope @Inject constructor() {
             val nonce = ByteArray(NONCE_LEN).also { SecureRandom().nextBytes(it) }
             val key = HkdfSha256.derive(ss, INFO, SESSION_KEY_LEN)
             try {
-                val ct = aeadEncrypt(key, nonce, plaintext, AAD)
+                val padded = padToNextBucket(plaintext)
+                val ct = aeadEncrypt(key, nonce, padded, AAD)
                 AppResult.Success(Envelope(ct, nonce, isV2 = false))
             } finally {
                 key.fill(0)
@@ -85,7 +87,8 @@ class LxmfSealedEnvelope @Inject constructor() {
                 val key = HkdfSha256.derive(ss, info, SESSION_KEY_LEN)
                 try {
                     val aad = byteArrayOf(VERSION_V2) + ephPub
-                    val ct = aeadEncrypt(key, nonce, plaintext, aad)
+                    val padded = padToNextBucket(plaintext)
+                    val ct = aeadEncrypt(key, nonce, padded, aad)
                     AppResult.Success(Envelope(ephPub + ct, nonce, isV2 = true))
                 } finally {
                     key.fill(0)
@@ -118,7 +121,7 @@ class LxmfSealedEnvelope @Inject constructor() {
         return try {
             val key = HkdfSha256.derive(ss, INFO, SESSION_KEY_LEN)
             try {
-                AppResult.Success(aeadDecrypt(key, envelope.nonce, envelope.ciphertext, AAD))
+                AppResult.Success(unpad(aeadDecrypt(key, envelope.nonce, envelope.ciphertext, AAD)))
             } finally {
                 key.fill(0)
             }
@@ -156,7 +159,7 @@ class LxmfSealedEnvelope @Inject constructor() {
             val key = HkdfSha256.derive(ss, info, SESSION_KEY_LEN)
             try {
                 val aad = byteArrayOf(VERSION_V2) + ephPub
-                AppResult.Success(aeadDecrypt(key, envelope.nonce, ct, aad))
+                AppResult.Success(unpad(aeadDecrypt(key, envelope.nonce, ct, aad)))
             } finally {
                 key.fill(0)
             }
@@ -200,6 +203,32 @@ class LxmfSealedEnvelope @Inject constructor() {
             }
             else -> AppResult.Failure("Unknown sealed LXMF version")
         }
+    }
+
+    /**
+     * Hide plaintext length from the last Sphinx hop: AES-GCM ct is otherwise
+     * exactly plain.size + GCM_TAG_LEN. Length-prefix then zero-pad to the
+     * next bucket so trailing-zero payloads still round-trip.
+     */
+    private fun padToNextBucket(plain: ByteArray): ByteArray {
+        val maxPlain = SphinxLayer.INNER_LEN - VERSION_LEN - EPH_LEN - NONCE_LEN - GCM_TAG_LEN
+        val needed = plain.size + 1
+        if (needed > maxPlain) {
+            throw IllegalArgumentException("plaintext exceeds Sphinx inner ($maxPlain bytes)")
+        }
+        val buckets = intArrayOf(32, 64, 96, 128, maxPlain)
+        val target = buckets.first { it >= needed }
+        val out = ByteArray(target)
+        out[0] = plain.size.toByte()
+        plain.copyInto(out, 1)
+        return out
+    }
+
+    private fun unpad(plain: ByteArray): ByteArray {
+        if (plain.isEmpty()) return plain
+        val n = plain[0].toInt() and 0xFF
+        if (n + 1 > plain.size) return ByteArray(0)
+        return plain.copyOfRange(1, 1 + n)
     }
 
     private fun aeadEncrypt(key: ByteArray, nonce: ByteArray, plain: ByteArray, aad: ByteArray): ByteArray =

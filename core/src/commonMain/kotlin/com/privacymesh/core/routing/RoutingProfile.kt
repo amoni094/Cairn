@@ -48,6 +48,12 @@ enum class RoutingProfile {
         return (sampleMs / 500.0).toInt().coerceIn(0, 255)
     }
 
+    /** bucket 0 = no delay; 1-255 = 500ms steps, capped at 30s. */
+    fun delayMsForBucket(bucket: Int): Long {
+        if (bucket <= 0) return 0L
+        return (bucket.toLong() * 500L).coerceAtMost(30_000L)
+    }
+
     val usesCoverTraffic: Boolean
         get() = this == MAX_PRIVACY
 

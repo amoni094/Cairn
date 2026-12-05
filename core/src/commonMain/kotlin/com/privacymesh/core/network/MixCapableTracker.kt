@@ -13,6 +13,9 @@ import kotlinx.coroutines.sync.withLock
 /**
  * In-memory directory of MIX_CAPABLE / INTERNET_CAPABLE announces.
  * Internet-only TCP/Tor nodes never enter the mix set.
+ *
+ * MIX_CAPABLE requires a valid Ed25519 signature, an RF inbound bearer,
+ * at least two sightings, and first-seen at least [MIN_UPTIME_MS] ago.
  */
 @Singleton
 class MixCapableTracker @Inject constructor() {
@@ -23,9 +26,14 @@ class MixCapableTracker @Inject constructor() {
 
     suspend fun upsert(peer: MixCapablePeer) {
         mutex.withLock {
-            val mixOk = peer.isMixCapable && peer.interfaceIsRf
-            val stored = peer.copy(isMixCapable = mixOk)
-            val k = key(stored.meshId)
+            val k = key(peer.meshId)
+            val existing = peers[k]
+            val now = peer.lastSeenMs
+            val stored = peer.copy(
+                isRfBearer = peer.isRfBearer || peer.interfaceIsRf,
+                firstSeenMs = existing?.firstSeenMs?.takeIf { it > 0L } ?: now,
+                seenCount = (existing?.seenCount ?: 0) + 1,
+            )
             if (k !in peers && peers.size >= MAX_PEERS) {
                 val oldest = peers.minByOrNull { it.value.lastSeenMs }?.key
                 if (oldest != null) peers.remove(oldest)
@@ -38,7 +46,8 @@ class MixCapableTracker @Inject constructor() {
 
     suspend fun mixSet(): List<MixCapablePeer> = mutex.withLock {
         expireLocked()
-        peers.values.filter { it.isMixCapable && it.interfaceIsRf }
+        val now = System.currentTimeMillis()
+        peers.values.filter { mixEligible(it, now) }
     }
 
     suspend fun internetCapable(): List<MixCapablePeer> = mutex.withLock {
@@ -60,5 +69,16 @@ class MixCapableTracker @Inject constructor() {
     companion object {
         const val MAX_AGE_MS = 15 * 60 * 1000L
         const val MAX_PEERS = 1000
+        const val MIN_UPTIME_MS = 10 * 60 * 1000L
+        const val MIN_SIGHTINGS = 2
+
+        fun mixEligible(peer: MixCapablePeer, now: Long = System.currentTimeMillis()): Boolean {
+            val rf = peer.isRfBearer || peer.interfaceIsRf
+            return peer.isMixCapable &&
+                peer.signatureValid &&
+                rf &&
+                peer.seenCount >= MIN_SIGHTINGS &&
+                now - peer.firstSeenMs >= MIN_UPTIME_MS
+        }
     }
 }
