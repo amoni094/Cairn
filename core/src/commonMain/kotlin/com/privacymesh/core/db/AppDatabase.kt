@@ -9,9 +9,8 @@ import com.privacymesh.core.db.dao.ReplayTagDao
  * Encrypted local store opened at [storagePath] with [passphrase].
  *
  * Android: Room + SQLCipher 4.5.4, cipher_memory_security=ON, WAL.
- * JVM: SQLite JDBC. Phase 1 does not apply SQLCipher PRAGMA key — the file
- * is plaintext SQLite. Treat desktop DB as protected only by OS user ACLs
- * until sqlcipher amalgamation is linked.
+ * JVM: SQLCipher 4 via sqlite-jdbc-crypt. Raw 32-byte key; plaintext Phase 1
+ * files are migrated in place.
  *
  * Preconditions: [passphrase] is 32 non-zero bytes. Caller wipes it after open.
  */

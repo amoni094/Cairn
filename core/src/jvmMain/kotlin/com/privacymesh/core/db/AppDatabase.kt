@@ -6,8 +6,7 @@ import com.privacymesh.core.db.dao.PeerDao
 import com.privacymesh.core.db.dao.ReplayTagDao
 
 /**
- * JVM actual backed by [JvmDatabase] (sqlite-jdbc). See JvmDatabase KDoc for
- * the Phase 1 SQLCipher gap.
+ * JVM actual backed by [JvmDatabase] (SQLCipher via sqlite-jdbc-crypt).
  */
 actual class AppDatabase actual constructor(
     storagePath: String,

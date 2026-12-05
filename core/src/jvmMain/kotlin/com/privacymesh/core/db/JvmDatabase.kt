@@ -2,22 +2,23 @@ package com.privacymesh.core.db
 
 import com.privacymesh.core.util.SecureLog
 import java.io.File
+import java.nio.file.Files
 import java.sql.Connection
 import java.sql.DriverManager
 import java.sql.PreparedStatement
 import java.sql.ResultSet
+import java.sql.SQLException
+import org.sqlite.mc.SQLiteMCSqlCipherConfig
 
 /**
- * SQLite JDBC handle used by the JVM [AppDatabase] actual.
+ * SQLCipher JDBC handle used by the JVM [AppDatabase] actual.
  *
- * Phase 1 gap: org.xerial:sqlite-jdbc is plaintext SQLite. `PRAGMA key` is a
- * no-op here. Protect the file with 0600 permissions. SQLCipher amalgamation
- * via JDBC is a follow-up.
+ * Driver: `io.github.willena:sqlite-jdbc` (SQLite3MultipleCiphers). Cipher is
+ * SQLCipher v4. The 32-byte passphrase is applied as a raw key
+ * (`PRAGMA key = "x'<hex>'"`), so PBKDF2 is skipped.
  *
- * Init guard: [init] always throws after the passphrase check, so [_connection]
- * is never assigned in Phase 1. [connection] fails with [IllegalStateException]
- * rather than `!!` or an uninitialized lateinit. [openPlaintextSqlite] is the
- * intended SQLCipher wiring once amalgamation lands — it is not reachable today.
+ * Existing Phase 1 plaintext files (`SQLite format 3` header) are encrypted
+ * in place via `PRAGMA rekey` after selecting SQLCipher v4.
  */
 internal class JvmDatabase(
     storagePath: String,
@@ -25,55 +26,58 @@ internal class JvmDatabase(
 ) {
     private var _connection: Connection? = null
 
-    /**
-     * JDBC handle. Assigned only if [openPlaintextSqlite] runs. Phase 1 throws
-     * in [init] first; this getter never returns a half-open connection.
-     */
     internal val connection: Connection
-        get() = _connection ?: error(
-            "JvmDatabase.connection used before SQLCipher open (Phase 1 refuses plaintext sqlite-jdbc)",
-        )
+        get() = _connection ?: error("JvmDatabase.connection used before SQLCipher open")
 
     init {
         require(passphrase.size == PASSPHRASE_BYTES && passphrase.any { it != 0.toByte() }) {
             "database passphrase must be 32 non-zero bytes"
         }
-        error(
-            "Refusing to open desktop DB: org.xerial:sqlite-jdbc is plaintext SQLite. " +
-                "PRAGMA key is a no-op. Wire a SQLCipher JDBC amalgamation before storing messages.",
-        )
-        openPlaintextSqlite(storagePath, passphrase)
+        try {
+            openSqlCipher(storagePath, passphrase)
+        } catch (t: Throwable) {
+            runCatching { _connection?.close() }
+            _connection = null
+            throw t
+        }
     }
 
-    private fun openPlaintextSqlite(storagePath: String, passphrase: ByteArray) {
+    private fun openSqlCipher(storagePath: String, passphrase: ByteArray) {
         val dir = File(storagePath)
         dir.mkdirs()
         val file = File(dir, DatabaseNames.FILE)
         Class.forName("org.sqlite.JDBC")
-        _connection = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}")
+        if (file.exists() && isPlaintextSqlite(file)) {
+            encryptExistingPlaintext(file, passphrase)
+        }
+        _connection = openKeyed(file, passphrase)
         connection.autoCommit = true
-        val hex = passphrase.joinToString("") { b -> "%02x".format(b) }
+        verifyKey(connection)
         connection.createStatement().use { st ->
-            st.execute("PRAGMA key = \"x'$hex'\"")
             st.execute("PRAGMA journal_mode = WAL")
             st.execute("PRAGMA foreign_keys = ON")
+            runCatching { st.execute("PRAGMA cipher_memory_security = ON") }
         }
-        SecureLog.w(
-            TAG,
-            "Phase 1: sqlite-jdbc has no SQLCipher; DB file is plaintext besides 0600 ACLs",
-        )
-        try {
-            java.nio.file.Files.setPosixFilePermissions(
-                file.toPath(),
-                setOf(
-                    java.nio.file.attribute.PosixFilePermission.OWNER_READ,
-                    java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
-                ),
-            )
-        } catch (_: UnsupportedOperationException) {
-            SecureLog.w(TAG, "could not set 0600 on sqlite file")
-        }
+        restrictOwnerOnly(file)
         migrate()
+    }
+
+    private fun encryptExistingPlaintext(file: File, passphrase: ByteArray) {
+        SecureLog.w(TAG, "migrating plaintext desktop DB to SQLCipher")
+        DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}").use { plain ->
+            plain.autoCommit = true
+            configureSqlCipher(plain)
+            runCatching {
+                plain.createStatement().use { it.execute("PRAGMA wal_checkpoint(TRUNCATE)") }
+            }
+            applyPragmaKey(plain, passphrase, rekey = true)
+            verifyKey(plain)
+        }
+        File(file.path + "-wal").delete()
+        File(file.path + "-shm").delete()
+        if (isPlaintextSqlite(file)) {
+            error("SQLCipher migration failed: database file still plaintext")
+        }
     }
 
     private fun migrate() {
@@ -187,6 +191,75 @@ internal class JvmDatabase(
     companion object {
         private const val TAG = "JvmDatabase"
         private const val PASSPHRASE_BYTES = 32
+        private val SQLITE_HEADER = "SQLite format 3\u0000".toByteArray(Charsets.US_ASCII)
+
+        internal fun isPlaintextSqlite(file: File): Boolean {
+            if (!file.exists() || file.length() < SQLITE_HEADER.size) return false
+            val header = file.inputStream().use { it.readNBytes(SQLITE_HEADER.size) }
+            return header.contentEquals(SQLITE_HEADER)
+        }
+
+        private fun openKeyed(file: File, passphrase: ByteArray): Connection {
+            val cfg = SQLiteMCSqlCipherConfig.getV4Defaults()
+                .withRawUnsaltedKey(passphrase.copyOf())
+                .build()
+            return try {
+                cfg.createConnection("jdbc:sqlite:${file.absolutePath}")
+            } catch (t: Throwable) {
+                throw IllegalStateException("SQLCipher refused the database key", t)
+            }
+        }
+
+        private fun hexKey(passphrase: ByteArray): String =
+            passphrase.joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
+
+        private fun configureSqlCipher(conn: Connection) {
+            try {
+                execSelect(conn, "SELECT sqlite3mc_config('cipher', 'sqlcipher')")
+                execSelect(conn, "SELECT sqlite3mc_config('sqlcipher', 'legacy', 4)")
+            } catch (_: SQLException) {
+                execSelect(conn, "SELECT wxsqlite3_config('cipher', 'sqlcipher')")
+                execSelect(conn, "SELECT wxsqlite3_config('sqlcipher', 'legacy', 4)")
+            }
+        }
+
+        private fun execSelect(conn: Connection, sql: String) {
+            conn.createStatement().use { st -> st.executeQuery(sql).close() }
+        }
+
+        private fun applyPragmaKey(conn: Connection, passphrase: ByteArray, rekey: Boolean) {
+            val hex = hexKey(passphrase)
+            val pragma = if (rekey) "rekey" else "key"
+            conn.createStatement().use { st ->
+                st.execute("PRAGMA $pragma = \"x'$hex'\"")
+            }
+        }
+
+        private fun verifyKey(conn: Connection) {
+            try {
+                conn.createStatement().use { st ->
+                    st.executeQuery("SELECT count(*) FROM sqlite_master").use { rs ->
+                        if (!rs.next()) error("SQLCipher key verification returned no row")
+                    }
+                }
+            } catch (t: Throwable) {
+                throw IllegalStateException("SQLCipher refused the database key", t)
+            }
+        }
+
+        private fun restrictOwnerOnly(file: File) {
+            try {
+                Files.setPosixFilePermissions(
+                    file.toPath(),
+                    setOf(
+                        java.nio.file.attribute.PosixFilePermission.OWNER_READ,
+                        java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
+                    ),
+                )
+            } catch (_: UnsupportedOperationException) {
+                SecureLog.w(TAG, "could not set 0600 on sqlite file")
+            }
+        }
     }
 
     private class ClosingResultSet(

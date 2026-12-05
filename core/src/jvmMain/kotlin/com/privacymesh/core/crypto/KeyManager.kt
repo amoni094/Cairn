@@ -18,10 +18,10 @@ import kotlin.io.path.exists
  * JVM identity store. Secret keys live in a PKCS12 file at
  * `~/.config/privacymesh/keystore.p12` (mode 0600 on POSIX).
  *
- * Phase 1: PKCS12 password is derived from a 32-byte random file
- * `~/.config/privacymesh/master.key` (also 0600). OS keychain (libsecret /
- * Keychain / DPAPI) is not wired yet — a stolen home directory yields the
- * keys. Documented gap.
+ * The PKCS12 password is a 32-byte random secret stored in the OS keychain
+ * (macOS Keychain, Linux libsecret, Windows Credential Manager). If the
+ * keychain is unavailable, the secret is written to
+ * `~/.config/privacymesh/master.key` (0600) and a warning is logged.
  */
 actual class KeyManager actual constructor(
     private val nacl: NaclBridge,
@@ -36,6 +36,9 @@ actual class KeyManager actual constructor(
 
     @Volatile
     private var cachedPassphrase: ByteArray? = null
+
+    @Volatile
+    private var cachedMaster: ByteArray? = null
 
     @Volatile
     private var cachedMixPublic: ByteArray? = null
@@ -84,20 +87,59 @@ actual class KeyManager actual constructor(
     }
 
     private fun masterPassword(): CharArray {
-        if (!masterFile.exists()) {
-            val bytes = ByteArray(MASTER_BYTES)
-            SecureRandom().nextBytes(bytes)
-            createOwnerOnlyFile(masterFile)
-            masterFile.writeBytes(bytes)
-            restrictOwnerOnly(masterFile)
-            val chars = CharArray(bytes.size) { i -> (bytes[i].toInt() and 0xFF).toChar() }
+        val bytes = loadOrCreateMaster()
+        return try {
+            CharArray(bytes.size) { i -> (bytes[i].toInt() and 0xFF).toChar() }
+        } finally {
             bytes.wipe()
-            return chars
         }
-        val bytes = masterFile.readBytes()
-        val chars = CharArray(bytes.size) { i -> (bytes[i].toInt() and 0xFF).toChar() }
-        bytes.wipe()
-        return chars
+    }
+
+    private fun keychainSlot(): String = configDir.absolutePath
+
+    private fun loadOrCreateMaster(): ByteArray {
+        cachedMaster?.let { return it.copyOf() }
+        OsKeychain.get(keychainSlot())?.let { fromChain ->
+            cachedMaster = fromChain.copyOf()
+            deleteMasterFileIfPresent()
+            return fromChain
+        }
+        if (masterFile.exists()) {
+            val fromFile = masterFile.readBytes()
+            if (fromFile.size == MASTER_BYTES && fromFile.any { it != 0.toByte() }) {
+                if (OsKeychain.set(keychainSlot(), fromFile)) {
+                    deleteMasterFileIfPresent()
+                } else {
+                    SecureLog.w(TAG, "OS keychain unavailable; keeping 0600 master.key fallback")
+                }
+                cachedMaster = fromFile.copyOf()
+                return fromFile
+            }
+            fromFile.wipe()
+        }
+        val generated = ByteArray(MASTER_BYTES)
+        SecureRandom().nextBytes(generated)
+        if (!OsKeychain.set(keychainSlot(), generated)) {
+            SecureLog.w(TAG, "OS keychain unavailable; using 0600 master.key fallback")
+            createOwnerOnlyFile(masterFile)
+            masterFile.writeBytes(generated)
+            restrictOwnerOnly(masterFile)
+        } else {
+            deleteMasterFileIfPresent()
+        }
+        cachedMaster = generated.copyOf()
+        return generated
+    }
+
+    private fun deleteMasterFileIfPresent() {
+        if (!masterFile.exists()) return
+        val scramble = ByteArray(masterFile.length().toInt().coerceAtLeast(1))
+        SecureRandom().nextBytes(scramble)
+        runCatching { masterFile.writeBytes(scramble) }
+        scramble.wipe()
+        if (!masterFile.delete()) {
+            SecureLog.w(TAG, "could not remove master.key after keychain migrate")
+        }
     }
 
     private fun loadOrCreateStore(): KeyStore {
@@ -311,6 +353,8 @@ actual class KeyManager actual constructor(
     actual fun wipeSessionKeys() {
         cachedPassphrase?.wipe()
         cachedPassphrase = null
+        cachedMaster?.wipe()
+        cachedMaster = null
         cachedMixPublic = null
     }
 
