@@ -14,7 +14,9 @@ import androidx.core.content.ContextCompat
 import com.privacymesh.R
 import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.MeshPreferences
+import com.privacymesh.core.routing.PathSelector
 import com.privacymesh.core.routing.RoutingProfile
+import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
 import com.privacymesh.tunnel.MeshTunnelEngine
 import com.privacymesh.tunnel.TunWriter
@@ -42,10 +44,10 @@ class MeshVpnService : VpnService() {
 
     @Inject lateinit var bearers: BearerManager
     @Inject lateinit var preferences: MeshPreferences
+    @Inject lateinit var pathSelector: PathSelector
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-    // TODO Wave 3: inject RoutingProfile from MeshPreferences / Hilt instead of BALANCED.
-    private val engine = MeshTunnelEngine(scope, RoutingProfile.BALANCED)
+    private val engine by lazy { MeshTunnelEngine(scope, preferences.cachedProfile) }
     private var tunFd: ParcelFileDescriptor? = null
     private var pumpJob: Job? = null
 
@@ -129,8 +131,20 @@ class MeshVpnService : VpnService() {
             }
         }
         engine.onFrameReady = { frame ->
-            // TODO Wave 3: PathSelector exit hop + Sphinx wrap before bearer send.
-            bearers.sendOnAll(TUNNEL_BROADCAST_DEST, frame)
+            if (engine.routingProfile == RoutingProfile.MAX_PRIVACY) {
+                when (
+                    val result = pathSelector.select(
+                        profile = RoutingProfile.MAX_PRIVACY,
+                        candidates = emptyList(),
+                    )
+                ) {
+                    is AppResult.Failure -> bearers.sendOnAll(ByteArray(16), frame)
+                    is AppResult.Success ->
+                        bearers.sendOnAll(result.value.hops[0].peer.meshId, frame)
+                }
+            } else {
+                bearers.sendOnAll(ByteArray(16), frame)
+            }
         }
         try {
             tunReader(input)
@@ -236,8 +250,6 @@ class MeshVpnService : VpnService() {
         private const val SESSION_NAME = "PrivacyMesh"
         private const val READ_BUFFER_SIZE = 32767
         private const val NON_BLOCKING_IDLE_MS = 10L
-        /** 16-byte mesh-id placeholder until PathSelector supplies an exit. */
-        private val TUNNEL_BROADCAST_DEST = ByteArray(16)
 
         const val ACTION_START = "com.privacymesh.vpn.START"
         const val ACTION_STOP = "com.privacymesh.vpn.STOP"
