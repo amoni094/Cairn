@@ -4,6 +4,8 @@ import com.privacymesh.core.network.bearers.Bearer
 import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.util.SecureLog
 import java.io.BufferedReader
+import java.io.DataInputStream
+import java.io.DataOutputStream
 import java.io.InputStreamReader
 import java.io.PrintWriter
 import java.net.InetSocketAddress
@@ -51,8 +53,42 @@ class TorBearerManager(
 
     override suspend fun send(destination: ByteArray, payload: ByteArray): Boolean {
         if (!_isUp.value) return false
-        SecureLog.d(TAG) { "tor send stub" }
-        return false
+        val hostname = destination.joinToString("") { b -> String.format("%02x", b.toInt() and 0xFF) } + ".mesh"
+        return socks5Send(hostname, 7788, payload)
+    }
+
+    private fun socks5Send(host: String, port: Int, payload: ByteArray): Boolean {
+        return try {
+            Socket().use { socket ->
+                socket.connect(InetSocketAddress("127.0.0.1", 9050), 3_000)
+                socket.soTimeout = 5000
+                val out = DataOutputStream(socket.getOutputStream())
+                val input = DataInputStream(socket.getInputStream())
+                out.write(byteArrayOf(5, 1, 0))
+                out.flush()
+                val greeting = ByteArray(2)
+                input.readFully(greeting)
+                if (greeting[0] != 5.toByte() || greeting[1] != 0.toByte()) return false
+                val hostBytes = host.toByteArray(Charsets.US_ASCII)
+                out.writeByte(5)
+                out.writeByte(1)
+                out.writeByte(0)
+                out.writeByte(3)
+                out.writeByte(hostBytes.size)
+                out.write(hostBytes)
+                out.writeByte((port shr 8) and 0xFF)
+                out.writeByte(port and 0xFF)
+                out.flush()
+                val response = ByteArray(10)
+                input.readFully(response)
+                if (response[1] != 0.toByte()) return false
+                out.write(payload)
+                out.flush()
+                true
+            }
+        } catch (_: Exception) {
+            false
+        }
     }
 
     companion object {
