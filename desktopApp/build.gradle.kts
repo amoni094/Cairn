@@ -1,3 +1,5 @@
+import org.jetbrains.compose.desktop.application.dsl.TargetFormat
+
 plugins {
     alias(libs.plugins.kotlin.jvm)
     alias(libs.plugins.jetbrains.compose)
@@ -19,6 +21,41 @@ dependencies {
 compose.desktop {
     application {
         mainClass = "com.privacymesh.desktop.MainKt"
+
+        nativeDistributions {
+            targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg, TargetFormat.Msi)
+            packageName = "privacymesh"
+            packageVersion = "0.1.0"
+            description = "Sphinx onion-routed mesh VPN"
+            vendor = "PrivacyMesh"
+            val license = rootProject.file("LICENSE")
+            if (license.exists()) {
+                licenseFile.set(license)
+            }
+
+            linux {
+                packageName = "privacymesh"
+                debMaintainer = "privacymesh@example.com"
+                appCategory = "net"
+                iconFile.set(file("src/main/resources/icon.png"))
+                menuGroup = "Network"
+                shortcut = true
+            }
+            macOS {
+                bundleID = "com.privacymesh.desktop"
+                iconFile.set(file("src/main/resources/icon.icns"))
+                appStore = false
+            }
+            windows {
+                packageName = "PrivacyMesh"
+                menuGroup = "PrivacyMesh"
+                shortcut = true
+                dirChooser = true
+                perUserInstall = false
+                iconFile.set(file("src/main/resources/icon.ico"))
+                upgradeUuid = "A1B2C3D4-E5F6-7890-ABCD-EF1234567890"
+            }
+        }
     }
 }
 

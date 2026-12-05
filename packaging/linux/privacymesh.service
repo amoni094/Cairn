@@ -1,0 +1,17 @@
+[Unit]
+Description=PrivacyMesh Sphinx mesh VPN daemon
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/privacymesh --headless
+Restart=on-failure
+RestartSec=5
+Environment=PRIVACYMESH_DATA=/var/lib/privacymesh
+StateDirectory=privacymesh
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target
