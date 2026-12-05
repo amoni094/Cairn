@@ -4,11 +4,14 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.Service
+import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
+import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.os.PowerManager
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.privacymesh.R
@@ -20,7 +23,10 @@ import com.privacymesh.core.routing.LoopProbeDispatcher
 import com.privacymesh.core.network.bearers.BleBearerManager
 import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.routing.RoutingProfile
+import com.privacymesh.core.routing.RoutingProfileState
+import com.privacymesh.core.routing.RoutingTable
 import com.privacymesh.core.util.SecureLog
+import io.ktor.client.HttpClient
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
@@ -51,9 +57,21 @@ class MeshDaemon : Service() {
     @Inject lateinit var draftQueue: DraftQueue
     @Inject lateinit var loopProbeDispatcher: LoopProbeDispatcher
     @Inject lateinit var coverTraffic: CoverTrafficEmitter
+    @Inject lateinit var tracker: MixCapableTracker
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+    private var rendezvousHttp: HttpClient? = null
     private var restartAttempt = 0
+    private lateinit var powerManager: PowerManager
+    private var profileState = RoutingProfileState(RoutingProfile.BALANCED)
+    private var batterySaverRegistered = false
+    private val batterySaverReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context, intent: Intent) {
+            val saving = powerManager.isPowerSaveMode
+            profileState = profileState.copy(batterySaverMode = saving)
+            coverTraffic.updateProfile(profileState)
+        }
+    }
 
     override fun onBind(intent: Intent?): IBinder? = null
 
@@ -61,6 +79,15 @@ class MeshDaemon : Service() {
         super.onCreate()
         ensureChannel()
         startInForeground()
+        powerManager = checkNotNull(getSystemService(PowerManager::class.java))
+        profileState = RoutingProfileState(
+            profile = preferences.cachedProfile,
+            batterySaverMode = powerManager.isPowerSaveMode,
+        )
+        coverTraffic.updateProfile(profileState)
+        val filter = IntentFilter(PowerManager.ACTION_POWER_SAVE_MODE_CHANGED)
+        ContextCompat.registerReceiver(this, batterySaverReceiver, filter, ContextCompat.RECEIVER_NOT_EXPORTED)
+        batterySaverRegistered = true
         keyManager.registerRotationListener(replayCache::wipeOnKeyRotation)
         scope.launch { bootWithBackoff() }
     }
@@ -86,6 +113,10 @@ class MeshDaemon : Service() {
     }
 
     override fun onDestroy() {
+        if (batterySaverRegistered) {
+            runCatching { unregisterReceiver(batterySaverReceiver) }
+            batterySaverRegistered = false
+        }
         runBlocking(Dispatchers.IO) {
             val finished = withTimeoutOrNull(WIPE_TIMEOUT_MS) {
                 try {
@@ -103,6 +134,8 @@ class MeshDaemon : Service() {
         }
         scope.cancel()
         loopProbeDispatcher.stop()
+        runCatching { rendezvousHttp?.close() }
+        rendezvousHttp = null
         super.onDestroy()
     }
 
@@ -128,8 +161,13 @@ class MeshDaemon : Service() {
                 scope.launch { sendSignedAnnounce() }
                 scope.launch { loopProbeDispatcher.runForever() }
                 val profile = preferences.profile()
+                profileState = profileState.copy(profile = profile)
+                coverTraffic.updateProfile(profileState)
                 if (profile.usesCoverTraffic) {
                     scope.launch { coverTraffic.runForever() }
+                }
+                if (profile.rendezvousUrl != null) {
+                    scope.launch { rendezvousLoop() }
                 }
                 return
             }
@@ -147,6 +185,24 @@ class MeshDaemon : Service() {
                 .onFailure { SecureLog.w(TAG, "mix key rotation failed") }
             runCatching { sendSignedAnnounce() }
         }
+    }
+
+    private suspend fun rendezvousLoop() {
+        rendezvousTick()
+        while (true) {
+            delay(RendezvousClient.REFRESH_INTERVAL_MS)
+            rendezvousTick()
+        }
+    }
+
+    private suspend fun rendezvousTick() {
+        val url = preferences.profile().rendezvousUrl ?: return
+        val meshHex = keyManager.meshId().getOrNull()?.let { RoutingTable.meshIdToHex(it) } ?: return
+        val http = rendezvousHttp ?: createRendezvousHttpClient().also { rendezvousHttp = it }
+        val client = RendezvousClient(url, http)
+        runCatching {
+            client.refreshInto(tracker, meshHex, LocalListenAddresses.current())
+        }.onFailure { SecureLog.w(TAG, "rendezvous refresh failed") }
     }
 
     private suspend fun sendSignedAnnounce() {

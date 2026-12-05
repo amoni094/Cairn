@@ -209,17 +209,16 @@ communication in a life-safety situation.
   in the app directory, on PATH, or at
   `desktopApp/src/main/resources/win32-x86-64/wintun.dll`. Administrator
   privileges are required to create the adapter. See `packaging/windows/`.
-- Desktop SQLite is not encrypted in Phase 1 — protect the data directory with
-  full-disk encryption and 0600 permissions.
+- The desktop app database is encrypted at rest using SQLCipher with a key stored
+  in the OS keychain (macOS Keychain, Linux libsecret, Windows Credential
+  Manager). If the keychain is unavailable, a 0600 `master.key` file under
+  `~/.config/privacymesh/` is used instead (weaker; enable the OS keychain).
 - A backdoored OS, compromised JVM, or unlocked stolen device can unwrap keys.
   Keystore/PKCS12 raises the bar against filesystem theft; it does not protect
   against a malicious kernel or OEM backdoor.
-- No bootstrap or rendezvous mechanism exists yet. Nodes discover each other
-  automatically on the same LAN (mDNS) and within BLE/WiFi Direct/LoRa range,
-  but geographically separated nodes cannot find each other without internet
-  and a shared bootstrap server. A lightweight announce-relay bootstrap server
-  is planned; until then, the internet bearer requires out-of-band peer address
-  exchange.
+- WAN peer discovery uses an optional public rendezvous server (`RoutingProfile.rendezvousUrl`).
+  The list is unauthenticated (meshIds are pseudonymous). Self-host it; do not
+  treat a public instance as trusted infrastructure.
 
 ---
 
@@ -370,10 +369,38 @@ network. Cost is roughly AU$80–120.
 
 ---
 
-## Peer discovery and bootstrap (planned)
+## Peer discovery and rendezvous
 
-mDNS discovery is link-local — it does not cross router boundaries. BLE and WiFi Direct discover physically nearby nodes. For nodes on different LANs that are not in radio range, a bootstrap/rendezvous mechanism is needed.
+mDNS discovery is link-local — it does not cross router boundaries. BLE and WiFi Direct discover physically nearby nodes. For nodes on different LANs that are not in radio range, point clients at a rendezvous server.
 
-Planned: a lightweight bootstrap server that nodes contact on startup to exchange peer announce records. Until this ships, the internet bearer requires out-of-band peer address exchange (share a peer's address manually). The bootstrap server will be an optional component — the mesh works without it on LAN and RF bearers.
+### Self-host the rendezvous server
 
-Users who want to relay for others outside their LAN today: run the desktop app on a machine with a public IP or behind port forwarding, share the address manually with peers.
+The `:rendezvousServer` module is a minimal Ktor JVM HTTP service (`POST/GET /peers`, `GET /health`). Peer records expire after 10 minutes. There is no authentication.
+
+```bash
+# from repo root
+./gradlew :rendezvousServer:shadowJar
+cd rendezvousServer
+docker compose up --build -d
+```
+
+Or without Docker:
+
+```bash
+./gradlew :rendezvousServer:run
+# listens on PORT (default 8080)
+```
+
+Tag pushes publish `ghcr.io/<org>/privacy-mesh-kmp/rendezvous:<tag>` from `.github/workflows/release.yml`.
+
+### Point clients at it
+
+Set `RoutingProfile.rendezvousUrl` to the server base URL before the daemon starts (null, the default, disables WAN bootstrap):
+
+```kotlin
+RoutingProfile.MAX_PRIVACY.rendezvousUrl = "https://rendezvous.example.com"
+```
+
+On start the daemon registers `meshId` plus current listen addresses, then every 5 minutes re-registers (TTL refresh) and `GET /peers?exclude=<meshId>`, ingesting results into `MixCapableTracker`. LAN and RF discovery still work with the URL left null.
+
+Users who want to relay for others outside their LAN without rendezvous: run the desktop app on a machine with a public IP or behind port forwarding, share the address manually with peers.

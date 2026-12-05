@@ -15,4 +15,4 @@ dependencyResolutionManagement {
 }
 
 rootProject.name = "privacy-mesh-kmp"
-include(":core", ":androidApp", ":desktopApp", ":tunnelCore")
+include(":core", ":androidApp", ":desktopApp", ":tunnelCore", ":rendezvousServer")

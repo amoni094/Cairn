@@ -8,12 +8,18 @@ import com.privacymesh.core.network.AnnounceHandler
 import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.CoverTrafficEmitter
 import com.privacymesh.core.network.InboundPacketHandler
+import com.privacymesh.core.network.LocalListenAddresses
 import com.privacymesh.core.network.MeshPreferences
+import com.privacymesh.core.network.MixCapableTracker
+import com.privacymesh.core.network.RendezvousClient
 import com.privacymesh.core.network.ReticulumBridge
+import com.privacymesh.core.network.createRendezvousHttpClient
 import com.privacymesh.core.routing.BearerType
+import com.privacymesh.core.routing.RoutingTable
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
 import com.privacymesh.desktop.bootstrap.BootstrapClient
+import io.ktor.client.HttpClient
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -41,11 +47,13 @@ class DesktopDaemon(
     private val loopProbeDispatcher: LoopProbeDispatcher,
     private val coverTraffic: CoverTrafficEmitter,
     private val preferences: MeshPreferences,
+    private val tracker: MixCapableTracker,
     private val bootstrapClient: BootstrapClient? = null,
 ) {
     private var scope: CoroutineScope? = null
     private val lifecycle = Mutex()
     private var rotationWired = false
+    private var rendezvousHttp: HttpClient? = null
 
     suspend fun start() = lifecycle.withLock {
         if (scope != null) return@withLock
@@ -90,8 +98,13 @@ class DesktopDaemon(
                 started.launch {
                     SecureLog.i(TAG) { "desktop daemon running" }
                 }
-                if (preferences.profile().usesCoverTraffic) {
+                val profile = preferences.profile()
+                coverTraffic.updateProfile(profile)
+                if (profile.usesCoverTraffic) {
                     started.launch { coverTraffic.runForever() }
+                }
+                if (profile.rendezvousUrl != null) {
+                    started.launch { rendezvousLoop() }
                 }
                 return
             }
@@ -110,6 +123,24 @@ class DesktopDaemon(
         }
     }
 
+    private suspend fun rendezvousLoop() {
+        rendezvousTick()
+        while (true) {
+            delay(RendezvousClient.REFRESH_INTERVAL_MS)
+            rendezvousTick()
+        }
+    }
+
+    private suspend fun rendezvousTick() {
+        val url = preferences.profile().rendezvousUrl ?: return
+        val meshHex = keys.meshId().getOrNull()?.let { RoutingTable.meshIdToHex(it) } ?: return
+        val http = rendezvousHttp ?: createRendezvousHttpClient().also { rendezvousHttp = it }
+        val client = RendezvousClient(url, http)
+        runCatching {
+            client.refreshInto(tracker, meshHex, LocalListenAddresses.current())
+        }.onFailure { SecureLog.w(TAG, "rendezvous refresh failed") }
+    }
+
     private suspend fun sendSignedAnnounce() {
         val payload = announces.buildSigned(
             keys = keys,
@@ -124,6 +155,8 @@ class DesktopDaemon(
         bearers.stopAll()
         reticulum.shutdown()
         withContext(NonCancellable) { keys.wipeSessionKeys() }
+        runCatching { rendezvousHttp?.close() }
+        rendezvousHttp = null
         scope?.cancel()
         loopProbeDispatcher.stop()
         scope = null

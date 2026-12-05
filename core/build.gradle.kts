@@ -25,6 +25,7 @@ kotlin {
                 implementation(libs.kotlinx.coroutines.core)
                 implementation(libs.javax.inject)
                 implementation(libs.jna)
+                api(libs.ktor.client.core)
             }
         }
         val commonTest by getting {
@@ -41,13 +42,16 @@ kotlin {
                 implementation(libs.sqlite)
                 implementation(libs.security.crypto)
                 implementation(libs.jna)
+                implementation(libs.ktor.client.okhttp)
             }
         }
         val jvmMain by getting {
             dependencies {
                 implementation(libs.sqlite.jdbc)
+                implementation(libs.java.keyring)
                 implementation(libs.jna)
                 implementation(libs.slf4j.api)
+                implementation(libs.ktor.client.cio)
             }
         }
     }

@@ -13,6 +13,7 @@ enum class RoutingProfile {
     MAX_PRIVACY,
     BALANCED,
     INTERNET_DOWN_RELAY,
+    SOS,
     ;
 
     /** Compellability weight in path scoring. */
@@ -21,6 +22,7 @@ enum class RoutingProfile {
             MAX_PRIVACY -> 0.6
             BALANCED -> 0.1
             INTERNET_DOWN_RELAY -> 0.2
+            SOS -> 0.0
         }
 
     /** Mix hops. Null means mix layer is off. */
@@ -29,6 +31,7 @@ enum class RoutingProfile {
             MAX_PRIVACY -> 3
             BALANCED -> null
             INTERNET_DOWN_RELAY -> null
+            SOS -> null
         }
 
     val loopixMu: Double
@@ -36,6 +39,22 @@ enum class RoutingProfile {
             MAX_PRIVACY -> 0.2
             else -> 0.0
         }
+
+    /** Mean Poisson interval for cover traffic in ms. 0 = no cover. */
+    val coverIntervalMs: Long
+        get() = when (this) {
+            SOS -> 0L
+            INTERNET_DOWN_RELAY -> 10_000L
+            BALANCED -> 5_000L
+            MAX_PRIVACY -> 2_000L
+        }
+
+    /**
+     * Mean interval after battery-saver (half the rate when true).
+     * SOS stays 0 — never emit cover in emergency mode.
+     */
+    fun effectiveCoverIntervalMs(batterySaverMode: Boolean = false): Long =
+        if (batterySaverMode) coverIntervalMs * 2 else coverIntervalMs
 
     /**
      * Exponential Loopix mix delay mapped onto 0-255 buckets of 500ms.
@@ -55,7 +74,7 @@ enum class RoutingProfile {
     }
 
     val usesCoverTraffic: Boolean
-        get() = this == MAX_PRIVACY
+        get() = coverIntervalMs > 0L
 
     val usesSphinx: Boolean
         get() = this == MAX_PRIVACY
@@ -68,6 +87,7 @@ enum class RoutingProfile {
             MAX_PRIVACY -> "Max Privacy"
             BALANCED -> "Balanced"
             INTERNET_DOWN_RELAY -> "Internet-down relay"
+            SOS -> "SOS"
         }
 
     val securitySummary: String
@@ -83,7 +103,37 @@ enum class RoutingProfile {
                     "only traffic you send through the mesh uses the mesh."
             INTERNET_DOWN_RELAY ->
                 "Protects against local WAN outage or censorship. The INTERNET_CAPABLE " +
-                    "relay sees your mesh ID and destination host:port. No Tor, no mix, " +
-                    "no cover. Reachability tool, not an anonymity tool."
+                    "relay sees your mesh ID and destination host:port. No Tor, no mix. " +
+                    "Reachability tool, not an anonymity tool."
+            SOS ->
+                "Emergency mode. No mix, no cover traffic, battery first. Reachability " +
+                    "only — not an anonymity tool."
         }
+
+    /**
+     * Optional HTTP rendezvous base URL (e.g. `https://rendezvous.example`).
+     * Null disables WAN peer bootstrap. Shared across all profile constants.
+     */
+    var rendezvousUrl: String?
+        get() = Companion.rendezvousUrl
+        set(value) {
+            Companion.rendezvousUrl = value
+        }
+
+    companion object {
+        var rendezvousUrl: String? = null
+    }
+}
+
+/**
+ * Live routing knobs that are not persisted as part of the [RoutingProfile] enum.
+ * [copy] is used by platform power-save listeners.
+ */
+data class RoutingProfileState(
+    val profile: RoutingProfile,
+    val batterySaverMode: Boolean = false,
+) {
+    val coverIntervalMs: Long get() = profile.coverIntervalMs
+    val effectiveCoverIntervalMs: Long
+        get() = profile.effectiveCoverIntervalMs(batterySaverMode)
 }
