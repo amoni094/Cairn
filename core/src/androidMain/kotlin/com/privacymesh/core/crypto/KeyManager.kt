@@ -34,7 +34,8 @@ actual class KeyManager actual constructor(
 
     private fun wrappingKey(): SecretKey {
         if (keyStore.containsAlias(ALIAS_WRAP)) {
-            val entry = keyStore.getEntry(ALIAS_WRAP, null) as KeyStore.SecretKeyEntry
+            val entry = keyStore.getEntry(ALIAS_WRAP, null)
+            check(entry is KeyStore.SecretKeyEntry) { "wrap alias is not a secret key" }
             return entry.secretKey
         }
         val gen = KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, ANDROID_KEYSTORE)
@@ -121,34 +122,34 @@ actual class KeyManager actual constructor(
     private fun seedFile(): File = File(filesDir, "identity.seed.wrapped")
     private fun passFile(): File = File(filesDir, "db.pass.wrapped")
 
-    actual suspend fun identityPublicKey(): AppResult<ByteArray> {
+    private suspend fun <T> withSeed(block: (ByteArray) -> AppResult<T>): AppResult<T> {
         val seed = when (val r = unwrapOrCreate(seedFile(), IdentityDerivation.SEED_BYTES)) {
             is AppResult.Success -> r.value
             is AppResult.Failure -> return r
         }
-        val result = nacl.ed25519Public(seed)
-        seed.wipe()
-        return result
+        return try {
+            block(seed)
+        } finally {
+            seed.wipe()
+        }
     }
 
-    actual suspend fun identityX25519Private(): AppResult<ByteArray> {
-        val seed = when (val r = unwrapOrCreate(seedFile(), IdentityDerivation.SEED_BYTES)) {
-            is AppResult.Success -> r.value
-            is AppResult.Failure -> return r
-        }
-        val derived = IdentityDerivation.x25519Private(seed, nacl)
-        seed.wipe()
-        return derived
-    }
+    actual suspend fun identityPublicKey(): AppResult<ByteArray> =
+        withSeed { nacl.ed25519Public(it) }
+
+    actual suspend fun identityX25519Private(): AppResult<ByteArray> =
+        withSeed { IdentityDerivation.x25519Private(it, nacl) }
 
     actual suspend fun identityX25519Public(): AppResult<ByteArray> {
         val privateKey = when (val r = identityX25519Private()) {
             is AppResult.Success -> r.value
             is AppResult.Failure -> return r
         }
-        val pub = IdentityDerivation.x25519Public(privateKey, nacl)
-        privateKey.wipe()
-        return pub
+        return try {
+            IdentityDerivation.x25519Public(privateKey, nacl)
+        } finally {
+            privateKey.wipe()
+        }
     }
 
     actual suspend fun meshId(): AppResult<ByteArray> {
@@ -156,9 +157,11 @@ actual class KeyManager actual constructor(
             is AppResult.Success -> r.value
             is AppResult.Failure -> return r
         }
-        val id = IdentityDerivation.meshId(pub)
-        pub.wipe()
-        return AppResult.Success(id)
+        return try {
+            AppResult.Success(IdentityDerivation.meshId(pub))
+        } finally {
+            pub.wipe()
+        }
     }
 
     actual suspend fun databasePassphrase(): AppResult<ByteArray> {

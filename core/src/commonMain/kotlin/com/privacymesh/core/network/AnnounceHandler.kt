@@ -73,7 +73,7 @@ class AnnounceHandler @Inject constructor(
             val jurisdictionLen =
                 ((raw[JURISDICTION_LEN_OFFSET].toInt() and 0xFF) shl 8) or
                     (raw[JURISDICTION_LEN_OFFSET + 1].toInt() and 0xFF)
-            if (jurisdictionLen < 0 || jurisdictionLen > MAX_JURISDICTION_LEN) return null
+            if (jurisdictionLen > MAX_JURISDICTION_LEN) return null
             val jEnd = JURISDICTION_DATA_OFFSET + jurisdictionLen
             if (raw.size < jEnd + RELAY_PK_LEN) return null
             jurisdiction = if (jurisdictionLen > 0) {

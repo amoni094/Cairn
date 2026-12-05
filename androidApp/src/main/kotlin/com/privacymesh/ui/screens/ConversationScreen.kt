@@ -26,15 +26,18 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privacymesh.R
+import com.privacymesh.core.messaging.MessageRepository
 import com.privacymesh.ui.components.MessageBubble
 import com.privacymesh.viewmodel.ConversationViewModel
 
+/** Timeline + composer; overlays [RouteApprovalScreen] when a proposal is pending. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ConversationScreen(
@@ -47,6 +50,10 @@ fun ConversationScreen(
     val error by vm.error.collectAsStateWithLifecycle()
     val proposal by vm.pendingProposal.collectAsStateWithLifecycle()
     var draft by rememberSaveable { mutableStateOf("") }
+    fun submit() {
+        vm.send(draft)
+        draft = ""
+    }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -62,10 +69,13 @@ fun ConversationScreen(
         Column(Modifier.fillMaxSize().padding(padding)) {
             LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
                 items(messages, key = { it.id }) { m ->
-                    MessageBubble(message = m, outbound = true)
+                    MessageBubble(
+                        message = m,
+                        outbound = m.status != MessageRepository.STATUS_RECEIVED,
+                    )
                 }
             }
-            error?.let { Text(it, modifier = Modifier.padding(8.dp), color = androidx.compose.ui.graphics.Color.Red) }
+            error?.let { Text(it, modifier = Modifier.padding(8.dp), color = Color.Red) }
             Row(Modifier.fillMaxWidth().padding(8.dp)) {
                 OutlinedTextField(
                     value = draft,
@@ -73,19 +83,9 @@ fun ConversationScreen(
                     modifier = Modifier.weight(1f),
                     placeholder = { Text(stringResource(R.string.conversation_hint)) },
                     keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                    keyboardActions = KeyboardActions(
-                        onSend = {
-                            vm.send(draft)
-                            draft = ""
-                        },
-                    ),
+                    keyboardActions = KeyboardActions(onSend = { submit() }),
                 )
-                IconButton(
-                    onClick = {
-                        vm.send(draft)
-                        draft = ""
-                    },
-                ) {
+                IconButton(onClick = { submit() }) {
                     Icon(Icons.AutoMirrored.Outlined.Send, contentDescription = stringResource(R.string.send))
                 }
             }

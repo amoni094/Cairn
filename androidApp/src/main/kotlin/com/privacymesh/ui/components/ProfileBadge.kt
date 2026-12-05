@@ -15,6 +15,7 @@ import com.privacymesh.ui.theme.MeshOk
 import com.privacymesh.ui.theme.MeshPrimary
 import com.privacymesh.ui.theme.MeshWarn
 
+/** Chip showing the active [RoutingProfile]. */
 @Composable
 fun ProfileBadge(profile: RoutingProfile, modifier: Modifier = Modifier) {
     val color = when (profile) {

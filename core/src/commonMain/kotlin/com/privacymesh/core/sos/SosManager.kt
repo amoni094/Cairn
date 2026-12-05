@@ -38,9 +38,7 @@ class SosManager(
     var lastSentAt: Long = 0L
         private set
 
-    fun beginHold() {
-        _state.value = _state.value.copy(awaitingConfirm = false)
-    }
+    fun beginHold() = cancelHold()
 
     fun updateHold(ms: Int) {
         if (ms >= HOLD_MS) {

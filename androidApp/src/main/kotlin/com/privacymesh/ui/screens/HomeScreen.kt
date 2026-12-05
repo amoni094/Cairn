@@ -34,6 +34,7 @@ import com.privacymesh.ui.components.ProfileBadge
 import com.privacymesh.ui.components.SOSButton
 import com.privacymesh.viewmodel.HomeViewModel
 
+/** Home: connection, profile, recent conversations, SOS shortcut. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun HomeScreen(

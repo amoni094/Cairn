@@ -43,6 +43,7 @@ internal object Curve25519 {
         ByteArray(32).also { it.fill(0xff.toByte()); it[0] = 0xee.toByte(); it[31] = 0x7f },
     )
 
+    /** RFC 7748 clamped 32-byte X25519 private scalar. */
     fun generatePrivate(rng: SecureRandom = SecureRandom()): ByteArray {
         val s = ByteArray(32)
         rng.nextBytes(s)
@@ -50,6 +51,7 @@ internal object Curve25519 {
         return s
     }
 
+    /** X25519 public u-coordinate for [priv] (clamped copy; input is not mutated). */
     fun publicFromPrivate(priv: ByteArray): ByteArray {
         val clamped = priv.copyOf()
         try {
@@ -77,6 +79,8 @@ internal object Curve25519 {
     }
 
     /**
+     * X25519 shared secret with RFC 7748 clamping on [priv].
+     * Returns null if [peerPublic] is the wrong length, low-order, or the
      * product is the identity (all-zero).
      */
     fun sharedSecret(priv: ByteArray, peerPublic: ByteArray): ByteArray? {
@@ -93,6 +97,7 @@ internal object Curve25519 {
         }
     }
 
+    /** True if [u] is a known low-order Curve25519 u-coordinate (or not 32 bytes). */
     fun isLowOrder(u: ByteArray): Boolean {
         if (u.size != 32) return true
         val copy = u.copyOf()
@@ -187,7 +192,7 @@ internal object Curve25519 {
     private val GROUP_ORDER = BigInteger("7237005577332262213973186563042994240857116359379907606001950938285454250989")
 
     private fun mul(k: BigInteger, u: BigInteger): BigInteger {
-        var x1 = u
+        val x1 = u
         var x2 = BigInteger.ONE
         var z2 = BigInteger.ZERO
         var x3 = u
@@ -223,13 +228,4 @@ internal object Curve25519 {
         return b to a
     }
 
-    private fun hexToLe(hex: String): ByteArray {
-        val h = hex.padStart(64, '0')
-        val out = ByteArray(32)
-        for (i in 0 until 32) {
-            val idx = h.length - 2 - i * 2
-            out[i] = h.substring(idx, idx + 2).toInt(16).toByte()
-        }
-        return out
-    }
 }

@@ -3,6 +3,7 @@ package com.privacymesh.core.db
 import com.privacymesh.core.db.dao.MessageDao
 import com.privacymesh.core.db.entities.MessageEntity
 import com.privacymesh.core.routing.RoutingProfile
+import java.sql.ResultSet
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 
@@ -17,18 +18,17 @@ internal class JvmMessageDao(
         }
     }
 
-    override suspend fun latest(conversationId: Long): MessageEntity? {
-        db.query(
-            "SELECT * FROM messages WHERE conversation_id=? ORDER BY timestamp DESC LIMIT 1",
-        ) { it.setLong(1, conversationId) }.use { rs ->
-            return if (rs.next()) read(rs) else null
-        }
-    }
+    override suspend fun latest(conversationId: Long): MessageEntity? =
+        db.queryOne(
+            "SELECT * FROM $TABLE WHERE conversation_id=? ORDER BY timestamp DESC LIMIT 1",
+            { it.setLong(1, conversationId) },
+            ::read,
+        )
 
     override suspend fun insert(message: MessageEntity): Long {
         val id = db.insert(
             """
-            INSERT INTO messages(conversation_id, content, sender_mesh_id, timestamp, status,
+            INSERT INTO $TABLE(conversation_id, content, sender_mesh_id, timestamp, status,
             routing_profile) VALUES (?,?,?,?,?,?)
             """.trimIndent(),
         ) { ps ->
@@ -44,7 +44,7 @@ internal class JvmMessageDao(
     }
 
     override suspend fun updateStatus(id: Long, status: String) {
-        db.update("UPDATE messages SET status=? WHERE id=?") {
+        db.update("UPDATE $TABLE SET status=? WHERE id=?") {
             it.setString(1, status)
             it.setLong(2, id)
         }
@@ -57,17 +57,14 @@ internal class JvmMessageDao(
         }
     }
 
-    private fun load(conversationId: Long): List<MessageEntity> {
-        db.query(
-            "SELECT * FROM messages WHERE conversation_id=? ORDER BY timestamp ASC",
-        ) { it.setLong(1, conversationId) }.use { rs ->
-            val out = mutableListOf<MessageEntity>()
-            while (rs.next()) out.add(read(rs))
-            return out
-        }
-    }
+    private fun load(conversationId: Long): List<MessageEntity> =
+        db.queryList(
+            "SELECT * FROM $TABLE WHERE conversation_id=? ORDER BY timestamp ASC",
+            { it.setLong(1, conversationId) },
+            ::read,
+        )
 
-    private fun read(rs: java.sql.ResultSet): MessageEntity = MessageEntity(
+    private fun read(rs: ResultSet) = MessageEntity(
         id = rs.getLong("id"),
         conversationId = rs.getLong("conversation_id"),
         content = rs.getBytes("content"),
@@ -76,4 +73,8 @@ internal class JvmMessageDao(
         status = rs.getString("status"),
         routingProfile = RoutingProfile.valueOf(rs.getString("routing_profile")),
     )
+
+    private companion object {
+        const val TABLE = DatabaseNames.TABLE_MESSAGES
+    }
 }

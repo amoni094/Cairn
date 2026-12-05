@@ -7,6 +7,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.privacymesh.core.db.ProfileConverters
 
+/** Room schema v2. Migrations are explicit; never destructive. */
 @Database(
     entities = [
         RoomConversation::class,

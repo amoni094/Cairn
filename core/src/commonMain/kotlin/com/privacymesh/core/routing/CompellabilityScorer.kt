@@ -3,7 +3,6 @@ package com.privacymesh.core.routing
 import javax.inject.Inject
 import javax.inject.Singleton
 
-
 /**
  * Sums per-link legal-compellability and scales by the profile alpha.
  */
@@ -16,10 +15,6 @@ class CompellabilityScorer @Inject constructor() {
      */
     fun penalty(links: List<BearerType>, alpha: Double): Double {
         if (links.isEmpty()) return 0.0
-        var sum = 0.0
-        for (link in links) {
-            sum += link.compellability
-        }
-        return sum * alpha
+        return links.sumOf { it.compellability } * alpha
     }
 }

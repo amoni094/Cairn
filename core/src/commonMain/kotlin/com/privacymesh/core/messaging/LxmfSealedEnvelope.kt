@@ -1,8 +1,5 @@
 package com.privacymesh.core.messaging
 
-import javax.inject.Inject
-import javax.inject.Singleton
-
 import com.privacymesh.core.crypto.Curve25519
 import com.privacymesh.core.crypto.HkdfSha256
 import com.privacymesh.core.util.AppResult
@@ -10,6 +7,8 @@ import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import javax.inject.Inject
+import javax.inject.Singleton
 
 /**
  * Sealed LXMF envelope. No type tag on the mix wire — the 0xA1 version byte lives
@@ -36,14 +35,14 @@ class LxmfSealedEnvelope @Inject constructor() {
         senderPrivate: ByteArray,
         plaintext: ByteArray,
     ): AppResult<Envelope> {
-        if (recipientPublic.size != 32 || senderPrivate.size != 32) {
+        if (recipientPublic.size != X25519_LEN || senderPrivate.size != X25519_LEN) {
             return AppResult.Failure("Sealed envelope requires 32-byte X25519 keys")
         }
         val ss = Curve25519.sharedSecret(senderPrivate, recipientPublic)
             ?: return AppResult.Failure("X25519 rejected recipient public key (low-order or identity)")
         return try {
-            val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
-            val key = HkdfSha256.derive(ss, INFO, 32)
+            val nonce = ByteArray(NONCE_LEN).also { SecureRandom().nextBytes(it) }
+            val key = HkdfSha256.derive(ss, INFO, SESSION_KEY_LEN)
             try {
                 val ct = aeadEncrypt(key, nonce, plaintext, AAD)
                 AppResult.Success(Envelope(ct, nonce))
@@ -69,7 +68,7 @@ class LxmfSealedEnvelope @Inject constructor() {
         val ss = Curve25519.sharedSecret(recipientPrivate, senderPublic)
             ?: return AppResult.Failure("X25519 rejected sender public key")
         return try {
-            val key = HkdfSha256.derive(ss, INFO, 32)
+            val key = HkdfSha256.derive(ss, INFO, SESSION_KEY_LEN)
             try {
                 AppResult.Success(aeadDecrypt(key, envelope.nonce, envelope.ciphertext, AAD))
             } finally {
@@ -85,31 +84,37 @@ class LxmfSealedEnvelope @Inject constructor() {
     fun encode(envelope: Envelope): ByteArray = byteArrayOf(VERSION) + envelope.nonce + envelope.ciphertext
 
     fun decode(wire: ByteArray): AppResult<Envelope> {
-        if (wire.size < 1 + 12 + 16) return AppResult.Failure("Envelope too short")
+        if (wire.size < VERSION_LEN + NONCE_LEN + GCM_TAG_LEN) return AppResult.Failure("Envelope too short")
         if (wire[0] != VERSION) return AppResult.Failure("Unknown sealed LXMF version")
-        val nonce = wire.copyOfRange(1, 13)
-        val ct = wire.copyOfRange(13, wire.size)
+        val nonce = wire.copyOfRange(VERSION_LEN, VERSION_LEN + NONCE_LEN)
+        val ct = wire.copyOfRange(VERSION_LEN + NONCE_LEN, wire.size)
         return AppResult.Success(Envelope(ct, nonce))
     }
 
-    private fun aeadEncrypt(key: ByteArray, nonce: ByteArray, plain: ByteArray, aad: ByteArray): ByteArray {
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
-        cipher.updateAAD(aad)
-        return cipher.doFinal(plain)
-    }
+    private fun aeadEncrypt(key: ByteArray, nonce: ByteArray, plain: ByteArray, aad: ByteArray): ByteArray =
+        aead(key, nonce, Cipher.ENCRYPT_MODE, aad).doFinal(plain)
 
-    private fun aeadDecrypt(key: ByteArray, nonce: ByteArray, ct: ByteArray, aad: ByteArray): ByteArray {
+    private fun aeadDecrypt(key: ByteArray, nonce: ByteArray, ct: ByteArray, aad: ByteArray): ByteArray =
+        aead(key, nonce, Cipher.DECRYPT_MODE, aad).doFinal(ct)
+
+    private fun aead(key: ByteArray, nonce: ByteArray, mode: Int, aad: ByteArray): Cipher {
         val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.DECRYPT_MODE, SecretKeySpec(key, "AES"), GCMParameterSpec(128, nonce))
+        cipher.init(mode, SecretKeySpec(key, AES), GCMParameterSpec(GCM_TAG_BITS, nonce))
         cipher.updateAAD(aad)
-        return cipher.doFinal(ct)
+        return cipher
     }
 
     companion object {
-        private const val VERSION: Byte = 0xA1.toByte()  // Lives inside Sphinx, never on the mix wire
+        private const val VERSION: Byte = 0xA1.toByte() // Lives inside Sphinx, never on the mix wire
+        private const val VERSION_LEN = 1
+        private const val X25519_LEN = 32
+        private const val SESSION_KEY_LEN = 32
+        private const val NONCE_LEN = 12
+        private const val GCM_TAG_LEN = 16
+        private const val GCM_TAG_BITS = 128
         private const val INFO = "lxmf-sealed-v1"
-        private val AAD = byteArrayOf(0xA1.toByte())
+        private val AAD = byteArrayOf(VERSION)
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val AES = "AES"
     }
 }

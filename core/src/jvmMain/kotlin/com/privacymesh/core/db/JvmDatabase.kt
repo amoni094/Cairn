@@ -13,13 +13,26 @@ import java.sql.ResultSet
  * Phase 1 gap: org.xerial:sqlite-jdbc is plaintext SQLite. `PRAGMA key` is a
  * no-op here. Protect the file with 0600 permissions. SQLCipher amalgamation
  * via JDBC is a follow-up.
+ *
+ * Init guard: [init] always throws after the passphrase check, so [_connection]
+ * is never assigned in Phase 1. [connection] fails with [IllegalStateException]
+ * rather than `!!` or an uninitialized lateinit. [openPlaintextSqlite] is the
+ * intended SQLCipher wiring once amalgamation lands — it is not reachable today.
  */
 internal class JvmDatabase(
     storagePath: String,
     passphrase: ByteArray,
 ) {
-    lateinit var connection: Connection
-        private set
+    private var _connection: Connection? = null
+
+    /**
+     * JDBC handle. Assigned only if [openPlaintextSqlite] runs. Phase 1 throws
+     * in [init] first; this getter never returns a half-open connection.
+     */
+    internal val connection: Connection
+        get() = _connection ?: error(
+            "JvmDatabase.connection used before SQLCipher open (Phase 1 refuses plaintext sqlite-jdbc)",
+        )
 
     init {
         require(passphrase.size == PASSPHRASE_BYTES && passphrase.any { it != 0.toByte() }) {
@@ -29,31 +42,29 @@ internal class JvmDatabase(
             "Refusing to open desktop DB: org.xerial:sqlite-jdbc is plaintext SQLite. " +
                 "PRAGMA key is a no-op. Wire a SQLCipher JDBC amalgamation before storing messages.",
         )
+        openPlaintextSqlite(storagePath, passphrase)
+    }
+
+    private fun openPlaintextSqlite(storagePath: String, passphrase: ByteArray) {
         val dir = File(storagePath)
         dir.mkdirs()
         val file = File(dir, DatabaseNames.FILE)
         Class.forName("org.sqlite.JDBC")
-        connection = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}")
+        _connection = DriverManager.getConnection("jdbc:sqlite:${file.absolutePath}")
         connection.autoCommit = true
-        // Documented gap: SQLCipher PRAGMA key is issued but ignored by vanilla sqlite-jdbc.
         val hex = passphrase.joinToString("") { b -> "%02x".format(b) }
-        try {
-            connection.createStatement().use { st ->
-                st.execute("PRAGMA key = \"x'$hex'\"")
-                st.execute("PRAGMA journal_mode = WAL")
-                st.execute("PRAGMA foreign_keys = ON")
-            }
-        } finally {
-            // hex is immutable; passphrase is caller-owned and wiped after construction
+        connection.createStatement().use { st ->
+            st.execute("PRAGMA key = \"x'$hex'\"")
+            st.execute("PRAGMA journal_mode = WAL")
+            st.execute("PRAGMA foreign_keys = ON")
         }
         SecureLog.w(
             TAG,
             "Phase 1: sqlite-jdbc has no SQLCipher; DB file is plaintext besides 0600 ACLs",
         )
         try {
-            val path = file.toPath()
             java.nio.file.Files.setPosixFilePermissions(
-                path,
+                file.toPath(),
                 setOf(
                     java.nio.file.attribute.PosixFilePermission.OWNER_READ,
                     java.nio.file.attribute.PosixFilePermission.OWNER_WRITE,
@@ -69,7 +80,7 @@ internal class JvmDatabase(
         connection.createStatement().use { st ->
             st.execute(
                 """
-                CREATE TABLE IF NOT EXISTS conversations (
+                CREATE TABLE IF NOT EXISTS ${DatabaseNames.TABLE_CONVERSATIONS} (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     peer_mesh_id BLOB NOT NULL UNIQUE,
                     display_name TEXT NOT NULL,
@@ -81,7 +92,7 @@ internal class JvmDatabase(
             )
             st.execute(
                 """
-                CREATE TABLE IF NOT EXISTS messages (
+                CREATE TABLE IF NOT EXISTS ${DatabaseNames.TABLE_MESSAGES} (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     conversation_id INTEGER NOT NULL,
                     content BLOB NOT NULL,
@@ -89,13 +100,13 @@ internal class JvmDatabase(
                     timestamp INTEGER NOT NULL,
                     status TEXT NOT NULL,
                     routing_profile TEXT NOT NULL,
-                    FOREIGN KEY(conversation_id) REFERENCES conversations(id) ON DELETE CASCADE
+                    FOREIGN KEY(conversation_id) REFERENCES ${DatabaseNames.TABLE_CONVERSATIONS}(id) ON DELETE CASCADE
                 )
                 """.trimIndent(),
             )
             st.execute(
                 """
-                CREATE TABLE IF NOT EXISTS peers (
+                CREATE TABLE IF NOT EXISTS ${DatabaseNames.TABLE_PEERS} (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     mesh_id BLOB NOT NULL UNIQUE,
                     display_name TEXT NOT NULL,
@@ -108,7 +119,7 @@ internal class JvmDatabase(
             )
             st.execute(
                 """
-                CREATE TABLE IF NOT EXISTS replay_tags (
+                CREATE TABLE IF NOT EXISTS ${DatabaseNames.TABLE_REPLAY_TAGS} (
                     id INTEGER PRIMARY KEY AUTOINCREMENT,
                     tag_hash BLOB NOT NULL UNIQUE,
                     epoch INTEGER NOT NULL,
@@ -130,6 +141,27 @@ internal class JvmDatabase(
         }
     }
 
+    fun <T> queryList(
+        sql: String,
+        bind: (PreparedStatement) -> Unit = {},
+        map: (ResultSet) -> T,
+    ): List<T> = query(sql, bind).use { rs ->
+        buildList {
+            while (rs.next()) add(map(rs))
+        }
+    }
+
+    fun <T> queryOne(
+        sql: String,
+        bind: (PreparedStatement) -> Unit = {},
+        map: (ResultSet) -> T,
+    ): T? = query(sql, bind).use { rs ->
+        if (rs.next()) map(rs) else null
+    }
+
+    fun queryInt(sql: String, bind: (PreparedStatement) -> Unit = {}): Int =
+        queryOne(sql, bind) { it.getInt(1) } ?: 0
+
     fun update(sql: String, bind: (PreparedStatement) -> Unit = {}): Int {
         connection.prepareStatement(sql).use { ps ->
             bind(ps)
@@ -148,7 +180,8 @@ internal class JvmDatabase(
     }
 
     fun close() {
-        connection.close()
+        _connection?.close()
+        _connection = null
     }
 
     companion object {

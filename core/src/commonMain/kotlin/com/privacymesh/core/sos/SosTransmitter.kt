@@ -8,8 +8,9 @@ import com.privacymesh.core.util.wipe
 import kotlinx.coroutines.delay
 
 /**
- * Burst-sends a 32-byte beacon. Cellular 000 is a user-initiated dialer open
- * via [EmergencyDialer]; this class never places a call itself.
+ * Burst-sends a 32-byte beacon. Encoding lives only on [EmergencyBeacon.toBytes];
+ * this class does not re-pack fields. Cellular 000 is a user-initiated dialer
+ * open via [EmergencyDialer]; this class never places a call itself.
  */
 class SosTransmitter(
     private val reticulum: ReticulumBridge,

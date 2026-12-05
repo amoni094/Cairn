@@ -67,8 +67,8 @@ object AppModule {
     @Provides
     @Singleton
     fun batteryReader(@ApplicationContext context: Context): BatteryReader = BatteryReader {
-        val bm = context.getSystemService(Context.BATTERY_SERVICE) as BatteryManager
-        bm.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
+        val bm = context.getSystemService(BatteryManager::class.java)
+        bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 0
     }
 
     @Provides

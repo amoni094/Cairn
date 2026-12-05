@@ -16,12 +16,14 @@ import java.security.SecureRandom
 @Singleton
 class SphinxLayer @Inject constructor() {
 
+    /** One mix hop: X25519 public key, 16-byte destination hash, delay bucket. */
     data class MixHop(
         val publicKey: ByteArray,
         val destinationHash: ByteArray,
         val delayBucket: Int = 0,
     )
 
+    /** On-wire Sphinx packet: alpha || beta || gamma || payload. */
     data class SphinxPacket(
         val alpha: ByteArray,
         val beta: ByteArray,
@@ -36,6 +38,7 @@ class SphinxLayer @Inject constructor() {
         }
     }
 
+    /** Result of peeling one hop: next dest, delay, forwarded packet, replay tag. */
     data class PeeledHop(
         val nextDestination: ByteArray,
         val delayBucket: Int,
@@ -43,6 +46,7 @@ class SphinxLayer @Inject constructor() {
         val replayTag: ByteArray,
     )
 
+    /** Build a 3-hop Sphinx packet around [innerPayload]. */
     fun wrap(
         hops: List<MixHop>,
         innerPayload: ByteArray,
@@ -51,7 +55,7 @@ class SphinxLayer @Inject constructor() {
         if (hops.size != HOPS) {
             return AppResult.Failure("Phase 1 Sphinx requires exactly $HOPS hops")
         }
-        if (hops.any { it.publicKey.size != 32 || it.destinationHash.size != DEST_LEN }) {
+        if (hops.any { it.publicKey.size != KEY_LEN || it.destinationHash.size != DEST_LEN }) {
             return AppResult.Failure("Invalid mix hop key or destination length")
         }
         if (hops.any { Curve25519.isLowOrder(it.publicKey) }) {
@@ -79,7 +83,7 @@ class SphinxLayer @Inject constructor() {
                 try {
                     shared[i] = ss
                     keys[i] = HopKeys.derive(ss)
-                    val blind = HkdfSha256.derive(ss, LABEL_BLIND, 32)
+                    val blind = HkdfSha256.derive(ss, LABEL_BLIND, KEY_LEN)
                     alpha = Curve25519.blind(alpha, blind)
                     // Accumulate: newPriv = priv * blind (mod group order) so that
                     // X25519(newPriv, hop_pub) == X25519(hop_priv, alpha) for all future hops.
@@ -123,8 +127,8 @@ class SphinxLayer @Inject constructor() {
                 payloadCt = ChaCha20.xor(keys[i].payload, keys[i].nonce, payloadCt)
                 val block = routingBlock(hops[i], gamma)
                 val shifted = ByteArray(BETA_LEN)
-                System.arraycopy(block, 0, shifted, 0, BLOCK_LEN)
-                System.arraycopy(beta, 0, shifted, BLOCK_LEN, BETA_LEN - BLOCK_LEN)
+                block.copyInto(shifted, 0, 0, BLOCK_LEN)
+                beta.copyInto(shifted, BLOCK_LEN, 0, BETA_LEN - BLOCK_LEN)
                 beta = ChaCha20.xor(keys[i].enc, keys[i].nonce, shifted)
                 gamma = hmacGamma(keys[i].mac, alphas[i], beta)
             }
@@ -144,6 +148,7 @@ class SphinxLayer @Inject constructor() {
         }
     }
 
+    /** Peel one hop: verify gamma, decrypt beta/payload, blind alpha, emit replay tag. */
     fun processHop(nodePrivate: ByteArray, packet: SphinxPacket): AppResult<PeeledHop> {
         if (Curve25519.isLowOrder(packet.alpha)) {
             return AppResult.Failure("Rejected low-order alpha")
@@ -159,18 +164,18 @@ class SphinxLayer @Inject constructor() {
             }
             val decryptedBeta = ChaCha20.xor(keys.enc, keys.nonce, packet.beta)
             val dest = decryptedBeta.copyOfRange(0, DEST_LEN)
-            val nextGamma = decryptedBeta.copyOfRange(DEST_LEN, DEST_LEN + GAMMA_LEN)
-            val delay = decryptedBeta[DEST_LEN + GAMMA_LEN].toInt() and 0xFF
+            val nextGamma = decryptedBeta.copyOfRange(GAMMA_OFFSET, DELAY_OFFSET)
+            val delay = decryptedBeta[DELAY_OFFSET].toInt() and 0xFF
             // Danezis peel: shift β left by BLOCK_LEN, append PRG suffix from the same enc stream.
             val rest = decryptedBeta.copyOfRange(BLOCK_LEN, BETA_LEN)
             val prg = ChaCha20.xor(keys.enc, keys.nonce, ByteArray(BETA_LEN))
             val nextBeta = ByteArray(BETA_LEN)
-            System.arraycopy(rest, 0, nextBeta, 0, rest.size)
+            rest.copyInto(nextBeta, 0, 0, rest.size)
             // Append the last BLOCK_LEN bytes of the PRG stream as the new filler tail.
-            System.arraycopy(prg, BETA_LEN - BLOCK_LEN, nextBeta, rest.size, BLOCK_LEN)
-            val nextAlpha = Curve25519.blind(packet.alpha, HkdfSha256.derive(ss, LABEL_BLIND, 32))
+            prg.copyInto(nextBeta, rest.size, BETA_LEN - BLOCK_LEN, BETA_LEN)
+            val nextAlpha = Curve25519.blind(packet.alpha, HkdfSha256.derive(ss, LABEL_BLIND, KEY_LEN))
             val nextPayload = ChaCha20.xor(keys.payload, keys.nonce, packet.payload)
-            val replayTag = HkdfSha256.derive(ss, LABEL_REPLAY, 32)
+            val replayTag = HkdfSha256.derive(ss, LABEL_REPLAY, KEY_LEN)
             return AppResult.Success(
                 PeeledHop(
                     nextDestination = dest,
@@ -197,59 +202,51 @@ class SphinxLayer @Inject constructor() {
         if (Curve25519.isLowOrder(alpha)) return null
         val ss = Curve25519.sharedSecret(nodePrivate, alpha) ?: return null
         return try {
-            HkdfSha256.derive(ss, LABEL_REPLAY, 32)
+            HkdfSha256.derive(ss, LABEL_REPLAY, KEY_LEN)
         } finally {
             ss.fill(0)
         }
     }
 
+    /** Concatenate [packet] fields into a fixed-length wire blob. */
     fun encode(packet: SphinxPacket): ByteArray {
         val out = ByteArray(WIRE_LEN)
-        var o = 0
-        packet.alpha.copyInto(out, o); o += ALPHA_LEN
-        packet.beta.copyInto(out, o); o += BETA_LEN
-        packet.gamma.copyInto(out, o); o += GAMMA_LEN
-        packet.payload.copyInto(out, o)
+        packet.alpha.copyInto(out, ALPHA_OFFSET)
+        packet.beta.copyInto(out, BETA_OFFSET)
+        packet.gamma.copyInto(out, GAMMA_WIRE_OFFSET)
+        packet.payload.copyInto(out, PAYLOAD_OFFSET)
         return out
     }
 
+    /** Parse a [WIRE_LEN] blob, or null if the length is wrong. */
     fun decode(raw: ByteArray): SphinxPacket? {
         if (raw.size != WIRE_LEN) return null
-        var o = 0
-        val alpha = raw.copyOfRange(o, o + ALPHA_LEN); o += ALPHA_LEN
-        val beta = raw.copyOfRange(o, o + BETA_LEN); o += BETA_LEN
-        val gamma = raw.copyOfRange(o, o + GAMMA_LEN); o += GAMMA_LEN
-        val payload = raw.copyOfRange(o, o + PAYLOAD_LEN)
-        return SphinxPacket(alpha, beta, gamma, payload)
+        return SphinxPacket(
+            alpha = raw.copyOfRange(ALPHA_OFFSET, BETA_OFFSET),
+            beta = raw.copyOfRange(BETA_OFFSET, GAMMA_WIRE_OFFSET),
+            gamma = raw.copyOfRange(GAMMA_WIRE_OFFSET, PAYLOAD_OFFSET),
+            payload = raw.copyOfRange(PAYLOAD_OFFSET, WIRE_LEN),
+        )
     }
 
     private fun padPayload(inner: ByteArray): ByteArray {
         val out = ByteArray(PAYLOAD_LEN)
         val n = minOf(inner.size, PAYLOAD_LEN)
-        System.arraycopy(inner, 0, out, 0, n)
+        inner.copyInto(out, 0, 0, n)
         return out
     }
 
     private fun routingBlock(hop: MixHop, nextGamma: ByteArray): ByteArray {
         val block = ByteArray(BLOCK_LEN)
-        System.arraycopy(hop.destinationHash, 0, block, 0, DEST_LEN)
-        System.arraycopy(nextGamma, 0, block, DEST_LEN, GAMMA_LEN)
-        block[DEST_LEN + GAMMA_LEN] = hop.delayBucket.coerceIn(0, 255).toByte()
+        hop.destinationHash.copyInto(block, 0, 0, DEST_LEN)
+        nextGamma.copyInto(block, GAMMA_OFFSET, 0, GAMMA_LEN)
+        block[DELAY_OFFSET] = hop.delayBucket.coerceIn(0, 255).toByte()
         return block
     }
 
     private fun hmacGamma(macKey: ByteArray, alpha: ByteArray, beta: ByteArray): ByteArray {
         val mac = HkdfSha256.hmacSha256(macKey, alpha + beta)
         return mac.copyOf(GAMMA_LEN)
-    }
-
-    private fun xor(a: ByteArray, b: ByteArray): ByteArray {
-        val n = minOf(a.size, b.size)
-        val out = ByteArray(a.size)
-        for (i in 0 until n) {
-            out[i] = (a[i].toInt() xor b[i].toInt()).toByte()
-        }
-        return out
     }
 
     private data class HopKeys(
@@ -262,13 +259,13 @@ class SphinxLayer @Inject constructor() {
             fun empty() = HopKeys(ByteArray(0), ByteArray(0), ByteArray(0), ByteArray(0))
 
             fun derive(s: ByteArray): HopKeys {
-                val nonceFull = HkdfSha256.derive(s, LABEL_NONCE, 32)
+                val nonceFull = HkdfSha256.derive(s, LABEL_NONCE, KEY_LEN)
                 try {
                     return HopKeys(
-                        enc = HkdfSha256.derive(s, LABEL_ENC, 32),
-                        mac = HkdfSha256.derive(s, LABEL_MAC, 32),
-                        payload = HkdfSha256.derive(s, LABEL_PAYLOAD, 32),
-                        nonce = nonceFull.copyOf(12),
+                        enc = HkdfSha256.derive(s, LABEL_ENC, KEY_LEN),
+                        mac = HkdfSha256.derive(s, LABEL_MAC, KEY_LEN),
+                        payload = HkdfSha256.derive(s, LABEL_PAYLOAD, KEY_LEN),
+                        nonce = nonceFull.copyOf(NONCE_LEN),
                     )
                 } finally {
                     nonceFull.fill(0)
@@ -279,6 +276,8 @@ class SphinxLayer @Inject constructor() {
 
     companion object {
         const val HOPS = 3
+        const val KEY_LEN = 32
+        const val NONCE_LEN = 12
         const val ALPHA_LEN = 32
         const val GAMMA_LEN = 16
         const val DEST_LEN = 16
@@ -292,5 +291,11 @@ class SphinxLayer @Inject constructor() {
         const val LABEL_BLIND = "blind"
         const val LABEL_NONCE = "nonce"
         const val LABEL_REPLAY = "replay"
+        private const val GAMMA_OFFSET = DEST_LEN
+        private const val DELAY_OFFSET = DEST_LEN + GAMMA_LEN
+        private const val ALPHA_OFFSET = 0
+        private const val BETA_OFFSET = ALPHA_LEN
+        private const val GAMMA_WIRE_OFFSET = ALPHA_LEN + BETA_LEN
+        private const val PAYLOAD_OFFSET = ALPHA_LEN + BETA_LEN + GAMMA_LEN
     }
 }

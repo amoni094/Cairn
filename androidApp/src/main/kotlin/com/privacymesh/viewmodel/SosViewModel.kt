@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+/** Hold-to-confirm SOS; auto-cancels an active burst after [AUTO_CANCEL_MS]. */
 @HiltViewModel
 class SosViewModel @Inject constructor(
     private val sos: SosManager,

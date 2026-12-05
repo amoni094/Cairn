@@ -4,6 +4,10 @@ import android.content.Context
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.db.AndroidPlatformContext
 import com.privacymesh.core.db.AppDatabase
+import com.privacymesh.core.db.dao.ConversationDao
+import com.privacymesh.core.db.dao.MessageDao
+import com.privacymesh.core.db.dao.PeerDao
+import com.privacymesh.core.db.dao.ReplayTagDao
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.wipe
 import dagger.Module
@@ -46,16 +50,14 @@ object DatabaseModule {
     }
 
     @Provides
-    fun peerDao(database: AppDatabase): com.privacymesh.core.db.dao.PeerDao = database.peerDao()
+    fun peerDao(database: AppDatabase): PeerDao = database.peerDao()
 
     @Provides
-    fun conversationDao(database: AppDatabase): com.privacymesh.core.db.dao.ConversationDao =
-        database.conversationDao()
+    fun conversationDao(database: AppDatabase): ConversationDao = database.conversationDao()
 
     @Provides
-    fun messageDao(database: AppDatabase): com.privacymesh.core.db.dao.MessageDao = database.messageDao()
+    fun messageDao(database: AppDatabase): MessageDao = database.messageDao()
 
     @Provides
-    fun replayTagDao(database: AppDatabase): com.privacymesh.core.db.dao.ReplayTagDao =
-        database.replayTagDao()
+    fun replayTagDao(database: AppDatabase): ReplayTagDao = database.replayTagDao()
 }

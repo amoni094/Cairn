@@ -1,8 +1,5 @@
 package com.privacymesh.core.relay
 
-import javax.inject.Inject
-import javax.inject.Singleton
-
 import com.privacymesh.core.crypto.Curve25519
 import com.privacymesh.core.crypto.HkdfSha256
 import com.privacymesh.core.network.MixCapableTracker
@@ -12,6 +9,8 @@ import java.security.SecureRandom
 import javax.crypto.Cipher
 import javax.crypto.spec.GCMParameterSpec
 import javax.crypto.spec.SecretKeySpec
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -59,11 +58,11 @@ class InternetRelayProtocol @Inject constructor(
             val ss = Curve25519.sharedSecret(eph, node.relayPublicKey)
                 ?: return AppResult.Failure("Relay public key rejected")
             val key = try {
-                HkdfSha256.derive(ss, INFO, 32, salt = node.meshId)
+                HkdfSha256.derive(ss, INFO, SESSION_KEY_LEN, salt = node.meshId)
             } finally {
                 ss.fill(0)
             }
-            val streamId = ByteArray(8).also { SecureRandom().nextBytes(it) }
+            val streamId = ByteArray(STREAM_ID_LEN).also { SecureRandom().nextBytes(it) }
             return AppResult.Success(Session(node, key, streamId, ephPub))
         } finally {
             eph.fill(0)
@@ -71,21 +70,15 @@ class InternetRelayProtocol @Inject constructor(
     }
 
     fun encrypt(session: Session, destHostPort: ByteArray, plaintext: ByteArray): Frame {
-        val nonce = ByteArray(12).also { SecureRandom().nextBytes(it) }
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, SecretKeySpec(session.sessionKey, "AES"), GCMParameterSpec(128, nonce))
+        val nonce = ByteArray(NONCE_LEN).also { SecureRandom().nextBytes(it) }
+        val cipher = gcm(session.sessionKey, nonce, Cipher.ENCRYPT_MODE)
         cipher.updateAAD(destHostPort + session.streamId + nonce)
         return Frame(nonce, cipher.doFinal(plaintext))
     }
 
     fun decrypt(session: Session, destHostPort: ByteArray, frame: Frame): AppResult<ByteArray> {
         return try {
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(
-                Cipher.DECRYPT_MODE,
-                SecretKeySpec(session.sessionKey, "AES"),
-                GCMParameterSpec(128, frame.nonce),
-            )
+            val cipher = gcm(session.sessionKey, frame.nonce, Cipher.DECRYPT_MODE)
             cipher.updateAAD(destHostPort + session.streamId + frame.nonce)
             AppResult.Success(cipher.doFinal(frame.ciphertext))
         } catch (_: Exception) {
@@ -96,7 +89,7 @@ class InternetRelayProtocol @Inject constructor(
     /**
      * Discovery loop. Caller owns the coroutine.
      */
-    suspend fun awaitNode(timeoutNotifyMs: Long = 15 * 60_000L, retryMs: Long = 5 * 60_000L) {
+    suspend fun awaitNode(timeoutNotifyMs: Long = NOTIFY_TIMEOUT_MS, retryMs: Long = RETRY_MS) {
         val started = System.currentTimeMillis()
         var notified = false
         while (true) {
@@ -121,12 +114,12 @@ class InternetRelayProtocol @Inject constructor(
         val peers = tracker.internetCapable()
         val pool = peers.mapNotNull { peer ->
             val relayPk = peer.relayPublicKey ?: return@mapNotNull null
-            if (relayPk.size != 32) return@mapNotNull null
+            if (relayPk.size != X25519_LEN) return@mapNotNull null
             InternetCapableNode(
                 meshId = peer.meshId,
-                jurisdiction = peer.jurisdiction ?: "UN",
+                jurisdiction = peer.jurisdiction ?: UNKNOWN_JURISDICTION,
                 bandwidthKbps = peer.bandwidthKbps,
-                relayPort = 7777,
+                relayPort = RELAY_PORT,
                 relayPublicKey = relayPk,
                 lastSeenMs = peer.lastSeenMs,
                 rfHops = 1,
@@ -139,11 +132,27 @@ class InternetRelayProtocol @Inject constructor(
         private const val TAG = "InternetRelay"
         private const val INFO = "exit-relay-v1"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
+        private const val AES = "AES"
+        private const val X25519_LEN = 32
+        private const val SESSION_KEY_LEN = 32
+        private const val STREAM_ID_LEN = 8
+        private const val NONCE_LEN = 12
+        private const val GCM_TAG_BITS = 128
+        private const val RELAY_PORT = 7777
+        private const val NOTIFY_TIMEOUT_MS = 15 * 60_000L
+        private const val RETRY_MS = 5 * 60_000L
+        private const val UNKNOWN_JURISDICTION = "UN"
         private const val PENALTY_HIGH_RESISTANCE = 10
         private const val PENALTY_UNKNOWN = 50
         private const val PENALTY_NEUTRAL = 30
         private const val PENALTY_FOURTEEN_EYES = 60
         private const val PENALTY_FIVE_EYES = 85
+
+        private fun gcm(key: ByteArray, nonce: ByteArray, mode: Int): Cipher {
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(mode, SecretKeySpec(key, AES), GCMParameterSpec(GCM_TAG_BITS, nonce))
+            return cipher
+        }
 
         /**
          * Hard-reject AU exits (spec §14b Profile 3). Lower penalty = preferred.
@@ -151,7 +160,7 @@ class InternetRelayProtocol @Inject constructor(
          */
         internal fun pickNode(pool: List<InternetCapableNode>): InternetCapableNode? {
             return pool
-                .filter { it.relayPublicKey.size == 32 }
+                .filter { it.relayPublicKey.size == X25519_LEN }
                 .filterNot { it.jurisdiction.equals("AU", ignoreCase = true) }
                 .minByOrNull { jurisdictionPenalty(it.jurisdiction) }
         }

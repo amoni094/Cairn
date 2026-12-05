@@ -38,18 +38,7 @@ class DesktopDaemon(
         scope = started
         reticulum.start()
         runCatching { replayCache.warmup() }
-        reticulum.onPacketReceived = { raw ->
-            started.launch { inbound.handle(raw) }
-        }
-        reticulum.onAnnounceReceived = { raw ->
-            started.launch { announces.onAnnounce(raw, BearerType.WIFI_LAN) }
-        }
-        bearers.attachInbound { raw ->
-            started.launch {
-                if (raw.size == SphinxLayer.WIRE_LEN) inbound.handle(raw)
-                else announces.onAnnounce(raw, BearerType.WIFI_LAN)
-            }
-        }
+        started.wireInbound()
         bearers.startAll()
         reticulum.announce()
         started.launch {
@@ -63,6 +52,19 @@ class DesktopDaemon(
         keys.wipeSessionKeys()
         scope?.cancel()
         scope = null
+    }
+
+    private fun CoroutineScope.wireInbound() {
+        reticulum.onPacketReceived = { raw -> launch { inbound.handle(raw) } }
+        reticulum.onAnnounceReceived = { raw ->
+            launch { announces.onAnnounce(raw, BearerType.WIFI_LAN) }
+        }
+        bearers.attachInbound { raw ->
+            launch {
+                if (raw.size == SphinxLayer.WIRE_LEN) inbound.handle(raw)
+                else announces.onAnnounce(raw, BearerType.WIFI_LAN)
+            }
+        }
     }
 
     companion object {

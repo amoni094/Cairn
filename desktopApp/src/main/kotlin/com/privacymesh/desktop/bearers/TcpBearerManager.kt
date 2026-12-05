@@ -4,7 +4,6 @@ import com.privacymesh.core.network.bearers.Bearer
 import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.util.SecureLog
 import java.net.DatagramPacket
-import java.net.DatagramSocket
 import java.net.InetAddress
 import java.net.InetSocketAddress
 import java.net.MulticastSocket
@@ -13,7 +12,6 @@ import java.net.Socket
 import java.net.SocketTimeoutException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow

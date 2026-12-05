@@ -9,5 +9,6 @@ class ProfileConverters {
     fun toName(profile: RoutingProfile?): String? = profile?.name
 
     @TypeConverter
-    fun fromName(name: String?): RoutingProfile? = name?.let { RoutingProfile.valueOf(it) }
+    fun fromName(name: String?): RoutingProfile? =
+        name?.let { runCatching { RoutingProfile.valueOf(it) }.getOrNull() }
 }

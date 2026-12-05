@@ -41,6 +41,10 @@ class NaclBridge @Inject constructor() {
         }
     }
 
+    /**
+     * Ed25519 keypair from a 32-byte seed. Requires libsodium; does not stub.
+     * @return public 32-byte key to secret 64-byte key
+     */
     fun ed25519KeyPairFromSeed(seed: ByteArray): Pair<ByteArray, ByteArray> {
         require(seed.size == 32)
         val pk = ByteArray(32)
@@ -49,10 +53,7 @@ class NaclBridge @Inject constructor() {
             val n = native
             if (n != null) {
                 val rc = n.crypto_sign_ed25519_seed_keypair(pk, sk, seed)
-                if (rc == 0) {
-                    val outPk = pk.copyOf()
-                    return outPk to sk.copyOf()
-                }
+                if (rc == 0) return pk.copyOf() to sk.copyOf()
             }
             error(
                 "libsodium (libsodium.so) is required for Ed25519 identity generation. " +
@@ -65,6 +66,7 @@ class NaclBridge @Inject constructor() {
         }
     }
 
+    /** X25519 DH; software fallback if libsodium is missing. Null on identity/low-order. */
     fun x25519(priv: ByteArray, peer: ByteArray): ByteArray? {
         val n = native
         if (n != null) {
@@ -77,6 +79,7 @@ class NaclBridge @Inject constructor() {
         return Curve25519.sharedSecret(priv, peer)
     }
 
+    /** X25519 base-point multiply; software fallback if libsodium is missing. */
     fun x25519Base(priv: ByteArray): ByteArray {
         val n = native
         if (n != null) {
@@ -87,21 +90,20 @@ class NaclBridge @Inject constructor() {
         return Curve25519.publicFromPrivate(priv)
     }
 
+    /** RFC 7748 clamp in place. */
     fun clampX25519(scalar: ByteArray) {
         require(scalar.size == 32)
         scalar[0] = (scalar[0].toInt() and 248).toByte()
         scalar[31] = ((scalar[31].toInt() and 127) or 64).toByte()
     }
 
-    fun x25519Public(privateKey: ByteArray): AppResult<ByteArray> {
-        return AppResult.Success(x25519Base(privateKey))
-    }
+    fun x25519Public(privateKey: ByteArray): AppResult<ByteArray> =
+        AppResult.Success(x25519Base(privateKey))
 
     fun ed25519Public(seed: ByteArray): AppResult<ByteArray> {
         return try {
-            val pair = ed25519KeyPairFromSeed(seed)
-            val pk = pair.first
-            pair.second.fill(0)
+            val (pk, sk) = ed25519KeyPairFromSeed(seed)
+            sk.fill(0)
             AppResult.Success(pk)
         } catch (t: Throwable) {
             AppResult.Failure("Ed25519 unavailable", t)

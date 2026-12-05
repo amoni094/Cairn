@@ -34,6 +34,7 @@ class ReplayCache @Inject constructor(
         }
     }
 
+    /** True if [tag] is already stored for [epoch]. */
     suspend fun seen(tag: ByteArray, epoch: Long): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!bloomMaybe(tag)) return@withLock false
@@ -42,17 +43,10 @@ class ReplayCache @Inject constructor(
         }
     }
 
+    /** Persist [tag] for [epoch] and set Bloom bits. */
     suspend fun remember(tag: ByteArray, epoch: Long) = withContext(Dispatchers.IO) {
         mutex.withLock {
-            bloomInsert(tag)
-            dao.insert(
-                ReplayTagEntity(
-                    tagHash = tag.copyOf(),
-                    epoch = epoch,
-                    insertedAt = System.currentTimeMillis(),
-                ),
-            )
-            Unit
+            record(tag, epoch)
         }
     }
 
@@ -62,14 +56,7 @@ class ReplayCache @Inject constructor(
             if (bloomMaybe(tag) && dao.tagsForEpoch(epoch).any { it.constantTimeEquals(tag) }) {
                 return@withLock true
             }
-            bloomInsert(tag)
-            dao.insert(
-                ReplayTagEntity(
-                    tagHash = tag.copyOf(),
-                    epoch = epoch,
-                    insertedAt = System.currentTimeMillis(),
-                ),
-            )
+            record(tag, epoch)
             false
         }
     }
@@ -84,8 +71,20 @@ class ReplayCache @Inject constructor(
         }
     }
 
+    /** Drop persisted tags with epoch strictly less than [epoch]. Bloom is not rebuilt. */
     suspend fun dropEpochsBefore(epoch: Long) = withContext(Dispatchers.IO) {
         mutex.withLock { dao.deleteOlderThan(epoch) }
+    }
+
+    private suspend fun record(tag: ByteArray, epoch: Long) {
+        bloomInsert(tag)
+        dao.insert(
+            ReplayTagEntity(
+                tagHash = tag.copyOf(),
+                epoch = epoch,
+                insertedAt = System.currentTimeMillis(),
+            ),
+        )
     }
 
     private fun bloomMaybe(tag: ByteArray): Boolean {
@@ -101,8 +100,8 @@ class ReplayCache @Inject constructor(
     }
 
     private fun hashes(tag: ByteArray): Triple<Int, Int, Int> {
-        var a = 0x811C9DC5.toInt()
-        var b = 0x01000193
+        var a = FNV_OFFSET_BASIS
+        var b = FNV_PRIME
         for (byte in tag) {
             a = a xor (byte.toInt() and 0xFF)
             a *= b
@@ -115,5 +114,8 @@ class ReplayCache @Inject constructor(
 
     companion object {
         private const val BLOOM_M = 1 shl 16
+        /** FNV-1a offset basis 0x811C9DC5 as a signed Int. */
+        private const val FNV_OFFSET_BASIS = -2128831035
+        private const val FNV_PRIME = 0x01000193
     }
 }

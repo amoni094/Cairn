@@ -15,26 +15,30 @@ import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
+/** Timeline, draft enqueue, and live [RouteProposal] for one conversation. */
 @HiltViewModel
 class ConversationViewModel @Inject constructor(
     private val messages: MessageRepository,
-    private val conversations: ConversationManager,
+    @Suppress("unused") conversations: ConversationManager,
     private val drafts: DraftQueue,
     private val pathSelector: PathSelector,
 ) : ViewModel() {
     private val conversationId = MutableStateFlow(0L)
-    val error = MutableStateFlow<String?>(null)
-    val pendingProposal = MutableStateFlow<RouteProposal?>(null)
+    private val _error = MutableStateFlow<String?>(null)
+    val error: StateFlow<String?> = _error.asStateFlow()
+    private val _pendingProposal = MutableStateFlow<RouteProposal?>(null)
+    val pendingProposal: StateFlow<RouteProposal?> = _pendingProposal.asStateFlow()
 
     init {
         viewModelScope.launch {
             pathSelector.routeProposalFlow.collect { proposal ->
-                pendingProposal.value = proposal
+                _pendingProposal.value = proposal
             }
         }
     }
@@ -53,8 +57,8 @@ class ConversationViewModel @Inject constructor(
         if (id == 0L || text.isBlank()) return
         viewModelScope.launch {
             when (val r = drafts.enqueue(DraftQueue.Draft(id, text.toByteArray()))) {
-                is AppResult.Success -> error.value = null
-                is AppResult.Failure -> error.value = r.message
+                is AppResult.Success -> _error.value = null
+                is AppResult.Failure -> _error.value = r.message
             }
         }
     }
@@ -64,8 +68,8 @@ class ConversationViewModel @Inject constructor(
      * Does not expose hop peer identities.
      */
     fun resolveProposal(sendNow: Boolean) {
-        val proposal = pendingProposal.value ?: return
+        val proposal = _pendingProposal.value ?: return
         proposal.approval.complete(sendNow)
-        pendingProposal.value = null
+        _pendingProposal.value = null
     }
 }

@@ -14,6 +14,7 @@ internal object IdentityDerivation {
     const val MESH_ID_BYTES = 16
     const val INFO_X25519 = "x25519-dh-v1"
 
+    /** HKDF-SHA256(seed, info=[INFO_X25519]) then RFC 7748 clamp. Caller wipes the result. */
     fun x25519Private(seed: ByteArray, nacl: NaclBridge): AppResult<ByteArray> {
         if (seed.size != SEED_BYTES) {
             return AppResult.Failure("identity seed is not 32 bytes")
@@ -23,10 +24,10 @@ internal object IdentityDerivation {
         return AppResult.Success(raw)
     }
 
-    fun x25519Public(privateKey: ByteArray, nacl: NaclBridge): AppResult<ByteArray> {
-        return nacl.x25519Public(privateKey)
-    }
+    fun x25519Public(privateKey: ByteArray, nacl: NaclBridge): AppResult<ByteArray> =
+        nacl.x25519Public(privateKey)
 
+    /** First [MESH_ID_BYTES] of SHA-256([ed25519Public]). */
     fun meshId(ed25519Public: ByteArray): ByteArray {
         val digest = MessageDigest.getInstance("SHA-256").digest(ed25519Public)
         val id = digest.copyOf(MESH_ID_BYTES)

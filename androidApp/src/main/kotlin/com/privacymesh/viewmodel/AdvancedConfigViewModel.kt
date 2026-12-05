@@ -32,19 +32,19 @@ class AdvancedConfigViewModel @Inject constructor(
     }
 
     fun updateGlobalExclusions(excluded: Set<BearerType>) {
-        persist(_uiState.value.copy(globalExcludedBearers = excluded))
+        mutate { it.copy(globalExcludedBearers = excluded) }
     }
 
     fun updateForcedEntry(bearers: Set<BearerType>) {
-        persist(_uiState.value.copy(globalForcedEntryBearers = bearers))
+        mutate { it.copy(globalForcedEntryBearers = bearers) }
     }
 
     fun updateForcedExit(bearers: Set<BearerType>) {
-        persist(_uiState.value.copy(globalForcedExitBearers = bearers))
+        mutate { it.copy(globalForcedExitBearers = bearers) }
     }
 
     fun toggleRouteApproval(enabled: Boolean) {
-        persist(_uiState.value.copy(requireRouteApproval = enabled))
+        mutate { it.copy(requireRouteApproval = enabled) }
     }
 
     fun updateApprovalTimeout(ms: Long) {
@@ -52,26 +52,35 @@ class AdvancedConfigViewModel @Inject constructor(
             AdvancedRoutingConfig.MIN_TIMEOUT_MS,
             AdvancedRoutingConfig.MAX_TIMEOUT_MS,
         )
-        persist(_uiState.value.copy(approvalTimeoutMs = clamped))
+        mutate { it.copy(approvalTimeoutMs = clamped) }
     }
 
     fun updateMaxHops(hops: Int) {
         val clamped = hops.coerceIn(1, RoutingTable.MAX_HOPS)
-        persist(_uiState.value.copy(maxHops = clamped))
+        mutate { it.copy(maxHops = clamped) }
     }
 
     fun upsertRoutingTable(entry: RoutingTable) {
-        val rest = _uiState.value.routingTables.filterNot {
-            it.destinationMeshId.contentEquals(entry.destinationMeshId)
+        mutate { cfg ->
+            val rest = cfg.routingTables.filterNot {
+                it.destinationMeshId.contentEquals(entry.destinationMeshId)
+            }
+            cfg.copy(routingTables = rest + entry)
         }
-        persist(_uiState.value.copy(routingTables = rest + entry))
     }
 
     fun deleteRoutingTable(destinationMeshId: ByteArray) {
-        val rest = _uiState.value.routingTables.filterNot {
-            it.destinationMeshId.contentEquals(destinationMeshId)
+        mutate { cfg ->
+            cfg.copy(
+                routingTables = cfg.routingTables.filterNot {
+                    it.destinationMeshId.contentEquals(destinationMeshId)
+                },
+            )
         }
-        persist(_uiState.value.copy(routingTables = rest))
+    }
+
+    private fun mutate(transform: (AdvancedRoutingConfig) -> AdvancedRoutingConfig) {
+        persist(transform(_uiState.value))
     }
 
     private fun persist(next: AdvancedRoutingConfig) {

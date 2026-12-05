@@ -38,16 +38,13 @@ object AdvancedRoutingConfigJson {
         inner.append(',')
         appendStringArray(inner, KEY_FORCED_EXIT, config.globalForcedExitBearers.map { it.name })
         inner.append(',')
-        inner.append('"').append(KEY_REQUIRE_APPROVAL).append("\":")
-        inner.append(config.requireRouteApproval)
+        appendKeyed(inner, KEY_REQUIRE_APPROVAL).append(config.requireRouteApproval)
         inner.append(',')
-        inner.append('"').append(KEY_TIMEOUT_MS).append("\":")
-        inner.append(config.approvalTimeoutMs)
+        appendKeyed(inner, KEY_TIMEOUT_MS).append(config.approvalTimeoutMs)
         inner.append(',')
-        inner.append('"').append(KEY_MAX_HOPS).append("\":")
-        inner.append(config.maxHops)
+        appendKeyed(inner, KEY_MAX_HOPS).append(config.maxHops)
         inner.append(',')
-        inner.append('"').append(KEY_TABLES).append("\":[")
+        appendKeyed(inner, KEY_TABLES).append('[')
         config.routingTables.forEachIndexed { ti, table ->
             if (ti > 0) inner.append(',')
             encodeTable(inner, table)
@@ -62,30 +59,21 @@ object AdvancedRoutingConfigJson {
      */
     fun decode(json: String): AdvancedRoutingConfig {
         return try {
-            val root = Parser(json).parseValue() as? Map<*, *> ?: return AdvancedRoutingConfig.DEFAULT
-            val inner = root[ROOT_KEY] as? Map<*, *> ?: return AdvancedRoutingConfig.DEFAULT
-            val excluded = bearerSet(inner[KEY_EXCLUDED_BEARERS])
-            val forcedEntry = bearerSet(inner[KEY_FORCED_ENTRY])
-            val forcedExit = bearerSet(inner[KEY_FORCED_EXIT])
-            val requireApproval = inner[KEY_REQUIRE_APPROVAL] as? Boolean ?: false
-            val timeout = (inner[KEY_TIMEOUT_MS] as? Number)?.toLong()
-                ?: AdvancedRoutingConfig.DEFAULT_APPROVAL_TIMEOUT_MS
-            val maxHops = (inner[KEY_MAX_HOPS] as? Number)?.toInt()
-                ?: AdvancedRoutingConfig.DEFAULT_HOPS
-            val tables = decodeTables(inner[KEY_TABLES])
-            val clampedTimeout = timeout.coerceIn(
-                AdvancedRoutingConfig.MIN_TIMEOUT_MS,
-                AdvancedRoutingConfig.MAX_TIMEOUT_MS,
-            )
-            val clampedHops = maxHops.coerceIn(1, RoutingTable.MAX_HOPS)
+            val root = asObject(Parser(json).parseValue()) ?: return AdvancedRoutingConfig.DEFAULT
+            val inner = asObject(root[ROOT_KEY]) ?: return AdvancedRoutingConfig.DEFAULT
             AdvancedRoutingConfig(
-                globalExcludedBearers = excluded,
-                globalForcedEntryBearers = forcedEntry,
-                globalForcedExitBearers = forcedExit,
-                requireRouteApproval = requireApproval,
-                approvalTimeoutMs = clampedTimeout,
-                routingTables = tables,
-                maxHops = clampedHops,
+                globalExcludedBearers = bearerSet(inner[KEY_EXCLUDED_BEARERS]),
+                globalForcedEntryBearers = bearerSet(inner[KEY_FORCED_ENTRY]),
+                globalForcedExitBearers = bearerSet(inner[KEY_FORCED_EXIT]),
+                requireRouteApproval = inner[KEY_REQUIRE_APPROVAL] as? Boolean ?: false,
+                approvalTimeoutMs = longIn(
+                    inner[KEY_TIMEOUT_MS],
+                    AdvancedRoutingConfig.DEFAULT_APPROVAL_TIMEOUT_MS,
+                    AdvancedRoutingConfig.MIN_TIMEOUT_MS,
+                    AdvancedRoutingConfig.MAX_TIMEOUT_MS,
+                ),
+                routingTables = decodeTables(inner[KEY_TABLES]),
+                maxHops = intIn(inner[KEY_MAX_HOPS], AdvancedRoutingConfig.DEFAULT_HOPS, 1, RoutingTable.MAX_HOPS),
             )
         } catch (_: Exception) {
             AdvancedRoutingConfig.DEFAULT
@@ -94,10 +82,12 @@ object AdvancedRoutingConfigJson {
 
     private fun encodeTable(inner: StringBuilder, table: RoutingTable) {
         inner.append('{')
-        inner.append('"').append(KEY_DEST).append("\":\"")
-        inner.append(RoutingTable.meshIdToHex(table.destinationMeshId))
-        inner.append("\",")
-        inner.append('"').append(KEY_HOP_CONSTRAINTS).append("\":[")
+        appendKeyed(inner, KEY_DEST)
+            .append('"')
+            .append(RoutingTable.meshIdToHex(table.destinationMeshId))
+            .append('"')
+        inner.append(',')
+        appendKeyed(inner, KEY_HOP_CONSTRAINTS).append('[')
         table.hopConstraints.forEachIndexed { i, hop ->
             if (i > 0) inner.append(',')
             encodeHop(inner, hop)
@@ -107,40 +97,23 @@ object AdvancedRoutingConfigJson {
 
     private fun encodeHop(inner: StringBuilder, hop: HopConstraint) {
         inner.append('{')
-        inner.append('"').append(KEY_HOP_INDEX).append("\":").append(hop.hopIndex).append(',')
-        appendNullableStringArray(inner, KEY_REQUIRED_BEARERS, hop.requiredBearerTypes?.map { it.name })
+        appendKeyed(inner, KEY_HOP_INDEX).append(hop.hopIndex).append(',')
+        appendStringArray(inner, KEY_REQUIRED_BEARERS, hop.requiredBearerTypes?.map { it.name })
         inner.append(',')
-        appendNullableStringArray(
-            inner,
-            KEY_EXCLUDED_HOP_BEARERS,
-            hop.excludedBearerTypes?.map { it.name },
-        )
+        appendStringArray(inner, KEY_EXCLUDED_HOP_BEARERS, hop.excludedBearerTypes?.map { it.name })
         inner.append(',')
-        appendNullableStringArray(inner, KEY_REQUIRED_JURISDICTIONS, hop.requiredJurisdictions?.toList())
+        appendStringArray(inner, KEY_REQUIRED_JURISDICTIONS, hop.requiredJurisdictions?.toList())
         inner.append(',')
-        appendNullableStringArray(
-            inner,
-            KEY_EXCLUDED_JURISDICTIONS,
-            hop.excludedJurisdictions?.toList(),
-        )
+        appendStringArray(inner, KEY_EXCLUDED_JURISDICTIONS, hop.excludedJurisdictions?.toList())
         inner.append(',')
-        inner.append('"').append(KEY_CIPHER).append("\":")
+        appendKeyed(inner, KEY_CIPHER)
         val suite = hop.cipherSuite
         if (suite == null) inner.append("null") else inner.append('"').append(suite.name).append('"')
         inner.append('}')
     }
 
-    private fun appendStringArray(sb: StringBuilder, key: String, values: List<String>) {
-        sb.append('"').append(key).append("\":[")
-        values.forEachIndexed { i, v ->
-            if (i > 0) sb.append(',')
-            sb.append('"').append(escape(v)).append('"')
-        }
-        sb.append(']')
-    }
-
-    private fun appendNullableStringArray(sb: StringBuilder, key: String, values: List<String>?) {
-        sb.append('"').append(key).append("\":")
+    private fun appendStringArray(sb: StringBuilder, key: String, values: List<String>?) {
+        appendKeyed(sb, key)
         if (values == null) {
             sb.append("null")
             return
@@ -153,6 +126,9 @@ object AdvancedRoutingConfigJson {
         sb.append(']')
     }
 
+    private fun appendKeyed(sb: StringBuilder, key: String): StringBuilder =
+        sb.append('"').append(key).append("\":")
+
     private fun escape(value: String): String = buildString(value.length) {
         for (ch in value) {
             when (ch) {
@@ -162,6 +138,14 @@ object AdvancedRoutingConfigJson {
             }
         }
     }
+
+    private fun asObject(raw: Any?): Map<*, *>? = raw as? Map<*, *>
+
+    private fun longIn(raw: Any?, default: Long, min: Long, max: Long): Long =
+        ((raw as? Number)?.toLong() ?: default).coerceIn(min, max)
+
+    private fun intIn(raw: Any?, default: Int, min: Int, max: Int): Int =
+        ((raw as? Number)?.toInt() ?: default).coerceIn(min, max)
 
     private fun bearerSet(raw: Any?): Set<BearerType> {
         val list = raw as? List<*> ?: return emptySet()
@@ -174,23 +158,20 @@ object AdvancedRoutingConfigJson {
     private fun decodeTables(raw: Any?): List<RoutingTable> {
         val list = raw as? List<*> ?: return emptyList()
         return list.mapNotNull { item ->
-            val obj = item as? Map<*, *> ?: return@mapNotNull null
+            val obj = asObject(item) ?: return@mapNotNull null
             val hex = obj[KEY_DEST] as? String ?: return@mapNotNull null
             val meshId = RoutingTable.meshIdFromHex(hex) ?: return@mapNotNull null
             val hopsRaw = obj[KEY_HOP_CONSTRAINTS] as? List<*> ?: return@mapNotNull null
-            val hops = hopsRaw.mapIndexedNotNull { index, hopItem ->
-                decodeHop(hopItem, index)
-            }
+            val hops = hopsRaw.mapIndexedNotNull { index, hopItem -> decodeHop(hopItem, index) }
             if (hops.isEmpty()) return@mapNotNull null
             runCatching { RoutingTable(meshId, hops) }.getOrNull()
         }
     }
 
     private fun decodeHop(raw: Any?, fallbackIndex: Int): HopConstraint? {
-        val obj = raw as? Map<*, *> ?: return null
-        val hopIndex = (obj[KEY_HOP_INDEX] as? Number)?.toInt() ?: fallbackIndex
+        val obj = asObject(raw) ?: return null
         return HopConstraint(
-            hopIndex = hopIndex,
+            hopIndex = (obj[KEY_HOP_INDEX] as? Number)?.toInt() ?: fallbackIndex,
             requiredBearerTypes = optionalBearers(obj[KEY_REQUIRED_BEARERS]),
             excludedBearerTypes = optionalBearers(obj[KEY_EXCLUDED_HOP_BEARERS]),
             requiredJurisdictions = optionalStrings(obj[KEY_REQUIRED_JURISDICTIONS]),
@@ -199,10 +180,8 @@ object AdvancedRoutingConfigJson {
         )
     }
 
-    private fun optionalBearers(raw: Any?): Set<BearerType>? {
-        if (raw == null) return null
-        return bearerSet(raw)
-    }
+    private fun optionalBearers(raw: Any?): Set<BearerType>? =
+        if (raw == null) null else bearerSet(raw)
 
     private fun optionalStrings(raw: Any?): Set<String>? {
         if (raw == null) return null
@@ -211,7 +190,6 @@ object AdvancedRoutingConfigJson {
     }
 
     private fun optionalSuite(raw: Any?): HopCipherSuite? {
-        if (raw == null) return null
         val name = raw as? String ?: return null
         return runCatching { HopCipherSuite.valueOf(name) }.getOrNull()
     }
@@ -235,54 +213,40 @@ object AdvancedRoutingConfigJson {
         }
 
         private fun parseObject(): Map<String, Any?> {
-            expect('{')
             val out = linkedMapOf<String, Any?>()
-            skipWs()
-            if (peek('}')) {
-                i++
-                return out
-            }
-            while (true) {
+            parseContainer('{', '}') {
                 skipWs()
                 val key = parseString()
                 skipWs()
                 expect(':')
-                val value = parseValue()
-                out[key] = value
-                skipWs()
-                when {
-                    peek(',') -> {
-                        i++
-                    }
-                    peek('}') -> {
-                        i++
-                        return out
-                    }
-                    else -> error("expected comma or }")
-                }
+                out[key] = parseValue()
             }
+            return out
         }
 
         private fun parseArray(): List<Any?> {
-            expect('[')
             val out = mutableListOf<Any?>()
+            parseContainer('[', ']') { out += parseValue() }
+            return out
+        }
+
+        private inline fun parseContainer(open: Char, close: Char, parseItem: () -> Unit) {
+            expect(open)
             skipWs()
-            if (peek(']')) {
+            if (peek(close)) {
                 i++
-                return out
+                return
             }
             while (true) {
-                out += parseValue()
+                parseItem()
                 skipWs()
                 when {
-                    peek(',') -> {
+                    peek(',') -> i++
+                    peek(close) -> {
                         i++
+                        return
                     }
-                    peek(']') -> {
-                        i++
-                        return out
-                    }
-                    else -> error("expected comma or ]")
+                    else -> error("expected comma or $close")
                 }
             }
         }

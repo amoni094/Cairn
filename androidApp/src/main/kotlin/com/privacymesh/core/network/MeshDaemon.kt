@@ -23,11 +23,12 @@ import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.NonCancellable
 
 /**
  * Mesh foreground service. Prefers [connectedDevice]; falls back to dataSync
@@ -86,7 +87,7 @@ class MeshDaemon : Service() {
                 database.wipeWal()
                 keyManager.wipeSessionKeys()
             } finally {
-                cleanup.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+                cleanup.coroutineContext[Job]?.cancel()
             }
         }
         scope.cancel()
@@ -99,18 +100,7 @@ class MeshDaemon : Service() {
             val started = runCatching {
                 reticulum.start()
                 replayCache.warmup()
-                reticulum.onPacketReceived = { raw ->
-                    scope.launch { inbound.handle(raw) }
-                }
-                reticulum.onAnnounceReceived = { raw ->
-                    scope.launch { announces.onAnnounce(raw, BearerType.WIFI_LAN) }
-                }
-                bearers.attachInbound { raw ->
-                    scope.launch {
-                        if (raw.size == SphinxLayer.WIRE_LEN) inbound.handle(raw)
-                        else announces.onAnnounce(raw, BearerType.WIFI_LAN)
-                    }
-                }
+                wireInbound()
                 bearers.startAll()
                 reticulum.announce()
             }
@@ -123,6 +113,19 @@ class MeshDaemon : Service() {
             SecureLog.w(TAG, "boot failed attempt=$restartAttempt; backing off")
             delay(delayMs)
             delayMs = (delayMs * 2).coerceAtMost(60_000L)
+        }
+    }
+
+    private fun wireInbound() {
+        reticulum.onPacketReceived = { raw -> scope.launch { inbound.handle(raw) } }
+        reticulum.onAnnounceReceived = { raw ->
+            scope.launch { announces.onAnnounce(raw, BearerType.WIFI_LAN) }
+        }
+        bearers.attachInbound { raw ->
+            scope.launch {
+                if (raw.size == SphinxLayer.WIRE_LEN) inbound.handle(raw)
+                else announces.onAnnounce(raw, BearerType.WIFI_LAN)
+            }
         }
     }
 
@@ -154,8 +157,7 @@ class MeshDaemon : Service() {
     }
 
     private fun updateNotification(profile: RoutingProfile) {
-        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        nm.notify(NOTIF_ID, buildNotification(profile))
+        notificationManager().notify(NOTIF_ID, buildNotification(profile))
     }
 
     private fun buildNotification(profile: RoutingProfile): Notification {
@@ -172,8 +174,7 @@ class MeshDaemon : Service() {
 
     private fun ensureChannel() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
-        val nm = getSystemService(NOTIFICATION_SERVICE) as NotificationManager
-        nm.createNotificationChannel(
+        notificationManager().createNotificationChannel(
             NotificationChannel(
                 CHANNEL_ID,
                 getString(R.string.notification_channel_mesh),
@@ -181,6 +182,9 @@ class MeshDaemon : Service() {
             ),
         )
     }
+
+    private fun notificationManager(): NotificationManager =
+        checkNotNull(getSystemService(NotificationManager::class.java))
 
     companion object {
         private const val TAG = "MeshDaemon"

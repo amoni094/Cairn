@@ -109,26 +109,13 @@ class PathSelector @Inject constructor(
             }
             pools += filtered
         }
-        val rttBudgetMs = RTT_BUDGET_MS
         val surviving = mutableListOf<SelectedPath>()
         val nMax = pools.maxOf { it.size }
         val attempts = max(MIN_ENUMERATION_ATTEMPTS, nMax * ENUMERATION_FACTOR)
         repeat(attempts) {
-            val hops = ArrayList<CandidateHop>(hopCount)
-            var duplicate = false
-            for (i in 0 until hopCount) {
-                val pool = pools[i]
-                val pick = pool[rng.nextInt(pool.size)]
-                if (hops.any { it.peer.meshId.contentEquals(pick.peer.meshId) }) {
-                    duplicate = true
-                    break
-                }
-                hops += pick
-            }
-            if (duplicate || hops.size != hopCount) return@repeat
-            if (violatesHardConstraints(hops, rttBudgetMs)) return@repeat
-            val suites = cipherSuitesFor(table, hopCount)
-            surviving += SelectedPath(hops, score(hops, profile), profile, suites)
+            val hops = sampleDistinctHops(pools, hopCount) ?: return@repeat
+            if (violatesHardConstraints(hops, RTT_BUDGET_MS)) return@repeat
+            surviving += SelectedPath(hops, score(hops, profile), profile, cipherSuitesFor(table, hopCount))
         }
         val requiredSurvivors = if (hopCount == 1) MIN_SURVIVORS_SINGLE_HOP else minSurvivors
         if (surviving.size < requiredSurvivors) {
@@ -201,57 +188,83 @@ class PathSelector @Inject constructor(
         val constraint = table?.hopConstraints?.firstOrNull { it.hopIndex == hopIndex }
             ?: table?.hopConstraints?.getOrNull(hopIndex)
         val useTable = table != null
-        return pool.filter { hop ->
-            if (isAu(hop.peer.jurisdiction) || isAu(hop.geographicRegion)) return@filter false
-            if (hop.inboundBearer == BearerType.TOR_AU) return@filter false
-            val bearer = hop.inboundBearer
-            if (!useTable) {
-                if (bearer in active.globalExcludedBearers) return@filter false
-                if (hopIndex == 0 &&
-                    active.globalForcedEntryBearers.isNotEmpty() &&
-                    bearer !in active.globalForcedEntryBearers
-                ) {
-                    return@filter false
-                }
-                if (hopIndex == hopCount - 1 &&
-                    active.globalForcedExitBearers.isNotEmpty() &&
-                    bearer !in active.globalForcedExitBearers
-                ) {
-                    return@filter false
-                }
-            }
-            if (constraint != null) {
-                val requiredB = constraint.requiredBearerTypes
-                if (!requiredB.isNullOrEmpty() && bearer !in requiredB) return@filter false
-                val excludedB = constraint.excludedBearerTypes
-                if (!excludedB.isNullOrEmpty() && bearer in excludedB) return@filter false
-                val requiredJ = constraint.requiredJurisdictions
-                    ?.filterNot { isAu(it) }
-                    ?.map { it.uppercase() }
-                    ?.toSet()
-                    .orEmpty()
-                if (requiredJ.isNotEmpty()) {
-                    val code = (hop.peer.jurisdiction ?: hop.geographicRegion).uppercase()
-                    if (code !in requiredJ) return@filter false
-                }
-                val excludedJ = (constraint.excludedJurisdictions ?: emptySet())
-                    .map { it.uppercase() }
-                    .toSet()
-                val code = (hop.peer.jurisdiction ?: hop.geographicRegion).uppercase()
-                if (code in excludedJ) return@filter false
-            }
-            true
-        }
+        return pool.filter { hop -> hopAllowed(hop, hopIndex, hopCount, active, constraint, useTable) }
     }
 
-    private fun cipherSuitesFor(table: RoutingTable?, hopCount: Int): List<HopCipherSuite> {
-        if (table == null) {
-            return List(hopCount) { HopCipherSuite.DEFAULT }
-        }
-        return (0 until hopCount).map { i ->
-            table.hopConstraints.getOrNull(i)?.cipherSuite ?: HopCipherSuite.DEFAULT
-        }
+    private fun hopAllowed(
+        hop: CandidateHop,
+        hopIndex: Int,
+        hopCount: Int,
+        active: AdvancedRoutingConfig,
+        constraint: HopConstraint?,
+        useTable: Boolean,
+    ): Boolean {
+        if (isAu(hop.peer.jurisdiction) || isAu(hop.geographicRegion)) return false
+        if (hop.inboundBearer == BearerType.TOR_AU) return false
+        if (!useTable && !globalBearerAllowed(hop.inboundBearer, hopIndex, hopCount, active)) return false
+        if (constraint != null && !constraintAllows(hop, constraint)) return false
+        return true
     }
+
+    private fun globalBearerAllowed(
+        bearer: BearerType,
+        hopIndex: Int,
+        hopCount: Int,
+        active: AdvancedRoutingConfig,
+    ): Boolean {
+        if (bearer in active.globalExcludedBearers) return false
+        if (hopIndex == 0 &&
+            active.globalForcedEntryBearers.isNotEmpty() &&
+            bearer !in active.globalForcedEntryBearers
+        ) {
+            return false
+        }
+        if (hopIndex == hopCount - 1 &&
+            active.globalForcedExitBearers.isNotEmpty() &&
+            bearer !in active.globalForcedExitBearers
+        ) {
+            return false
+        }
+        return true
+    }
+
+    private fun constraintAllows(hop: CandidateHop, constraint: HopConstraint): Boolean {
+        val bearer = hop.inboundBearer
+        val requiredB = constraint.requiredBearerTypes
+        if (!requiredB.isNullOrEmpty() && bearer !in requiredB) return false
+        val excludedB = constraint.excludedBearerTypes
+        if (!excludedB.isNullOrEmpty() && bearer in excludedB) return false
+        val requiredJ = constraint.requiredJurisdictions
+            ?.filterNot { isAu(it) }
+            ?.map { it.uppercase() }
+            ?.toSet()
+            .orEmpty()
+        val code = (hop.peer.jurisdiction ?: hop.geographicRegion).uppercase()
+        if (requiredJ.isNotEmpty() && code !in requiredJ) return false
+        val excludedJ = (constraint.excludedJurisdictions ?: emptySet())
+            .map { it.uppercase() }
+            .toSet()
+        return code !in excludedJ
+    }
+
+    private fun sampleDistinctHops(
+        pools: List<List<CandidateHop>>,
+        hopCount: Int,
+    ): List<CandidateHop>? {
+        val hops = ArrayList<CandidateHop>(hopCount)
+        for (i in 0 until hopCount) {
+            val pool = pools[i]
+            val pick = pool[rng.nextInt(pool.size)]
+            if (hops.any { it.peer.meshId.contentEquals(pick.peer.meshId) }) return null
+            hops += pick
+        }
+        return hops
+    }
+
+    private fun cipherSuitesFor(table: RoutingTable?, hopCount: Int): List<HopCipherSuite> =
+        List(hopCount) { i ->
+            table?.hopConstraints?.getOrNull(i)?.cipherSuite ?: HopCipherSuite.DEFAULT
+        }
 
     private fun violatesHardConstraints(hops: List<CandidateHop>, rttBudgetMs: Long): Boolean {
         val neighbourhoods = hops.map { it.rfNeighbourhood }

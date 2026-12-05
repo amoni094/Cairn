@@ -15,14 +15,28 @@ import kotlinx.coroutines.flow.asStateFlow
  * neverForLocation. Do not startScan per discovery attempt (API 24 5/30s cap).
  */
 @Singleton
-class BleBearerManager @Inject constructor() : Bearer {
-    override val type: BearerType = BearerType.BLE
+class BleBearerManager @Inject constructor() : Bearer by StubUpBearer(
+    type = BearerType.BLE,
+    tag = "BleBearer",
+    startLog = "start stub — no BLE scan issued",
+)
+
+/**
+ * RF stubs that only flip [Bearer.isUp]. Real radio code replaces this
+ * delegation; keep start/stop side-effect free besides the log + flag.
+ */
+internal class StubUpBearer(
+    override val type: BearerType,
+    private val tag: String,
+    private val startLog: String,
+    private val upOnStart: Boolean = true,
+) : Bearer {
     private val _isUp = MutableStateFlow(false)
     override val isUp: StateFlow<Boolean> = _isUp.asStateFlow()
 
     override suspend fun start() {
-        SecureLog.d("BleBearer") { "start stub — no BLE scan issued" }
-        _isUp.value = true
+        SecureLog.d(tag) { startLog }
+        _isUp.value = upOnStart
     }
 
     override suspend fun stop() {

@@ -1,8 +1,5 @@
 package com.privacymesh.core.messaging
 
-import javax.inject.Inject
-import javax.inject.Singleton
-
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.network.MeshPreferences
@@ -12,6 +9,9 @@ import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.routing.PathSelector
 import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
+import com.privacymesh.core.util.SecureLog
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -41,6 +41,10 @@ class DraftQueue @Inject constructor(
         val profileOverride: RoutingProfile? = null,
     )
 
+    /**
+     * Seal [draft] into a queued outbound row and attempt an immediate send.
+     * Returns the message row id on success.
+     */
     suspend fun enqueue(draft: Draft): AppResult<Long> = withContext(Dispatchers.IO) {
         mutex.withLock {
             val profile = draft.profileOverride ?: preferences.profile()
@@ -54,17 +58,16 @@ class DraftQueue @Inject constructor(
                 val senderPrivate = keys.identityX25519Private().getOrNull()
                     ?: return@withLock AppResult.Failure("Local X25519 private key unavailable")
                 try {
-                    val sealed = envelope.seal(
-                        recipientPublic = peerPublicKey,
-                        senderPrivate = senderPrivate,
-                        plaintext = draft.plaintext,
-                    )
-                    if (sealed is AppResult.Failure) return@withLock sealed
-                    val wire = envelope.encode((sealed as AppResult.Success).value)
-                    val id = messages.insertOutbound(draft.conversationId, wire, meshId, profile)
-                    conversations.touch(draft.conversationId, draft.profileOverride)
-                    trySend(id, profile, wire, conversation.peerMeshId)
-                    AppResult.Success(id)
+                    when (val sealed = envelope.seal(peerPublicKey, senderPrivate, draft.plaintext)) {
+                        is AppResult.Failure -> sealed
+                        is AppResult.Success -> {
+                            val wire = envelope.encode(sealed.value)
+                            val id = messages.insertOutbound(draft.conversationId, wire, meshId, profile)
+                            conversations.touch(draft.conversationId, draft.profileOverride)
+                            trySend(id, profile, wire, conversation.peerMeshId)
+                            AppResult.Success(id)
+                        }
+                    }
                 } finally {
                     senderPrivate.fill(0)
                 }
@@ -76,30 +79,51 @@ class DraftQueue @Inject constructor(
 
     private suspend fun trySend(id: Long, profile: RoutingProfile, wire: ByteArray, destinationMeshId: ByteArray) {
         when (profile) {
-            RoutingProfile.MAX_PRIVACY -> {
-                val candidates = tracker.mixSet().map { peer ->
-                    val idHex = peer.meshId.joinToString("") { b -> "%02x".format(b) }
-                    PathSelector.CandidateHop(
-                        peer = peer,
-                        inboundBearer = if (peer.interfaceIsRf) BearerType.WIFI_LAN else BearerType.INTERNET_TCP,
-                        estimatedRttMs = 50L,
-                        loopFailRate = 0.0,
-                        geographicRegion = peer.jurisdiction ?: "UN",
-                        rfNeighbourhood = idHex,
-                        inviteLineage = idHex,
-                    )
+            RoutingProfile.MAX_PRIVACY -> sendMaxPrivacy(id, wire, destinationMeshId)
+            RoutingProfile.SOS -> messages.mark(id, MessageRepository.STATUS_FAILED)
+            else -> {
+                // BALANCED / INTERNET_DOWN_RELAY: best-effort direct send to actual destination.
+                // Marks QUEUED (not SENT) so retry loop can re-attempt if librns is unavailable.
+                val destHash = destinationMeshId.copyOf(SphinxLayer.DEST_LEN)
+                val sendResult = reticulum.send(destHash, wire)
+                val status = if (sendResult is AppResult.Success) {
+                    MessageRepository.STATUS_SENT
+                } else {
+                    SecureLog.w(TAG, "reticulum.send failed on $profile path: ${(sendResult as? AppResult.Failure)?.message}")
+                    MessageRepository.STATUS_QUEUED
                 }
-                val path = pathSelector.select(
-                    profile = profile,
-                    candidates = candidates,
-                    destinationMeshId = destinationMeshId,
-                    messageId = id,
-                )
-                if (path is AppResult.Failure) {
-                    messages.mark(id, MessageRepository.STATUS_QUEUED)
-                    return
-                }
-                val hops = (path as AppResult.Success).value.hops.map { hop ->
+                messages.mark(id, status)
+            }
+        }
+    }
+
+    private suspend fun sendMaxPrivacy(id: Long, wire: ByteArray, destinationMeshId: ByteArray) {
+        val candidates = tracker.mixSet().map { peer ->
+            val idHex = peer.meshId.joinToString("") { b -> "%02x".format(b) }
+            PathSelector.CandidateHop(
+                peer = peer,
+                inboundBearer = if (peer.interfaceIsRf) BearerType.WIFI_LAN else BearerType.INTERNET_TCP,
+                estimatedRttMs = DEFAULT_ESTIMATED_RTT_MS,
+                loopFailRate = 0.0,
+                geographicRegion = peer.jurisdiction ?: UNKNOWN_REGION,
+                rfNeighbourhood = idHex,
+                inviteLineage = idHex,
+            )
+        }
+        when (
+            val path = pathSelector.select(
+                profile = RoutingProfile.MAX_PRIVACY,
+                candidates = candidates,
+                destinationMeshId = destinationMeshId,
+                messageId = id,
+            )
+        ) {
+            is AppResult.Failure -> {
+                messages.mark(id, MessageRepository.STATUS_QUEUED)
+                return
+            }
+            is AppResult.Success -> {
+                val hops = path.value.hops.map { hop ->
                     SphinxLayer.MixHop(
                         publicKey = hop.peer.mixPublicKey,
                         destinationHash = hop.peer.meshId.copyOf(SphinxLayer.DEST_LEN),
@@ -112,17 +136,24 @@ class DraftQueue @Inject constructor(
                 }
                 when (val pkt = sphinx.wrap(hops, wire)) {
                     is AppResult.Success -> {
-                        reticulum.send(hops.first().destinationHash, sphinx.encode(pkt.value))
-                        messages.mark(id, MessageRepository.STATUS_SENT)
+                        val sendResult = reticulum.send(hops.first().destinationHash, sphinx.encode(pkt.value))
+                        val status = if (sendResult is AppResult.Success) {
+                            MessageRepository.STATUS_SENT
+                        } else {
+                            SecureLog.w(TAG, "reticulum.send failed on MAX_PRIVACY path: ${(sendResult as? AppResult.Failure)?.message}")
+                            MessageRepository.STATUS_QUEUED
+                        }
+                        messages.mark(id, status)
                     }
                     is AppResult.Failure -> messages.mark(id, MessageRepository.STATUS_QUEUED)
                 }
             }
-            RoutingProfile.SOS -> messages.mark(id, MessageRepository.STATUS_FAILED)
-            else -> {
-                reticulum.send(ByteArray(16), wire)
-                messages.mark(id, MessageRepository.STATUS_QUEUED)
-            }
         }
+    }
+
+    private companion object {
+        const val TAG = "DraftQueue"
+        const val DEFAULT_ESTIMATED_RTT_MS = 50L
+        const val UNKNOWN_REGION = "UN"
     }
 }

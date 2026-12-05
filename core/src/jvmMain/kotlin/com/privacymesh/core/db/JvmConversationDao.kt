@@ -3,6 +3,7 @@ package com.privacymesh.core.db
 import com.privacymesh.core.db.dao.ConversationDao
 import com.privacymesh.core.db.entities.ConversationEntity
 import com.privacymesh.core.routing.RoutingProfile
+import java.sql.ResultSet
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -14,26 +15,18 @@ internal class JvmConversationDao(
 
     override fun observeAll(): Flow<List<ConversationEntity>> = flow.asStateFlow()
 
-    override suspend fun get(id: Long): ConversationEntity? {
-        db.query("SELECT * FROM conversations WHERE id = ?") { it.setLong(1, id) }.use { rs ->
-            return if (rs.next()) read(rs) else null
-        }
-    }
+    override suspend fun get(id: Long): ConversationEntity? =
+        db.queryOne("SELECT * FROM $TABLE WHERE id = ?", { it.setLong(1, id) }, ::read)
 
-    override suspend fun byPeer(peerMeshId: ByteArray): ConversationEntity? {
-        db.query("SELECT * FROM conversations WHERE peer_mesh_id = ?") {
-            it.setBytes(1, peerMeshId)
-        }.use { rs ->
-            return if (rs.next()) read(rs) else null
-        }
-    }
+    override suspend fun byPeer(peerMeshId: ByteArray): ConversationEntity? =
+        db.queryOne("SELECT * FROM $TABLE WHERE peer_mesh_id = ?", { it.setBytes(1, peerMeshId) }, ::read)
 
     override suspend fun upsert(entity: ConversationEntity): Long {
         val existing = byPeer(entity.peerMeshId)
         val id = if (existing != null) {
             db.update(
                 """
-                UPDATE conversations SET display_name=?, last_message_time=?, profile_override=?,
+                UPDATE $TABLE SET display_name=?, last_message_time=?, profile_override=?,
                 peer_x25519_public_key=? WHERE id=?
                 """.trimIndent(),
             ) { ps ->
@@ -47,7 +40,7 @@ internal class JvmConversationDao(
         } else {
             db.insert(
                 """
-                INSERT INTO conversations(peer_mesh_id, display_name, last_message_time,
+                INSERT INTO $TABLE(peer_mesh_id, display_name, last_message_time,
                 profile_override, peer_x25519_public_key) VALUES (?,?,?,?,?)
                 """.trimIndent(),
             ) { ps ->
@@ -66,15 +59,10 @@ internal class JvmConversationDao(
         upsert(entity)
     }
 
-    private fun loadAll(): List<ConversationEntity> {
-        db.query("SELECT * FROM conversations ORDER BY last_message_time DESC").use { rs ->
-            val out = mutableListOf<ConversationEntity>()
-            while (rs.next()) out.add(read(rs))
-            return out
-        }
-    }
+    private fun loadAll(): List<ConversationEntity> =
+        db.queryList("SELECT * FROM $TABLE ORDER BY last_message_time DESC", map = ::read)
 
-    private fun read(rs: java.sql.ResultSet): ConversationEntity = ConversationEntity(
+    private fun read(rs: ResultSet) = ConversationEntity(
         id = rs.getLong("id"),
         peerMeshId = rs.getBytes("peer_mesh_id"),
         displayName = rs.getString("display_name"),
@@ -82,4 +70,8 @@ internal class JvmConversationDao(
         profileOverride = rs.getString("profile_override")?.let { RoutingProfile.valueOf(it) },
         peerX25519PublicKey = rs.getBytes("peer_x25519_public_key"),
     )
+
+    private companion object {
+        const val TABLE = DatabaseNames.TABLE_CONVERSATIONS
+    }
 }

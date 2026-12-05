@@ -10,35 +10,22 @@ import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.routing.RoutingProfile
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.stateIn
 
-data class HomeUiState(
-    val profile: RoutingProfile = RoutingProfile.MAX_PRIVACY,
-    val connection: ConnectionState = ConnectionState.SEARCHING,
-    val conversations: List<ConversationEntity> = emptyList(),
-)
-
+/** Home dashboard: routing profile, bearer state, recent conversations. */
 @HiltViewModel
 class HomeViewModel @Inject constructor(
     conversations: ConversationManager,
     preferences: MeshPreferences,
     bearers: BearerManager,
 ) : ViewModel() {
-    val profile: StateFlow<RoutingProfile> = preferences.profileFlow.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5_000),
-        RoutingProfile.MAX_PRIVACY,
-    )
-    val connection: StateFlow<ConnectionState> = bearers.state.stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5_000),
-        ConnectionState.SEARCHING,
-    )
-    val conversationsFlow: StateFlow<List<ConversationEntity>> = conversations.observeAll().stateIn(
-        viewModelScope,
-        SharingStarted.WhileSubscribed(5_000),
-        emptyList(),
-    )
+    val profile: StateFlow<RoutingProfile> = preferences.profileFlow.hot(RoutingProfile.MAX_PRIVACY)
+    val connection: StateFlow<ConnectionState> = bearers.state.hot(ConnectionState.SEARCHING)
+    val conversationsFlow: StateFlow<List<ConversationEntity>> = conversations.observeAll().hot(emptyList())
+
+    private fun <T> Flow<T>.hot(initial: T): StateFlow<T> =
+        stateIn(viewModelScope, SharingStarted.WhileSubscribed(5_000), initial)
 }

@@ -9,6 +9,9 @@ import kotlinx.coroutines.flow.asStateFlow
 /**
  * Owns the active bearer set. Android injects BLE/Wi-Fi Direct/LAN/Tor;
  * desktop injects TCP LAN and Tor. Core never references platform APIs.
+ *
+ * Connectivity is published on [state]. There is no other mutable bearer
+ * registry — [bearers] is fixed at construction.
  */
 class BearerManager(
     private val bearers: List<Bearer>,
@@ -36,12 +39,8 @@ class BearerManager(
      */
     suspend fun sendOnAll(destination: ByteArray, payload: ByteArray): Int {
         var accepted = 0
-        for (bearer in bearers) {
-            if (!bearer.isUp.value) continue
-            if (bearer.type == BearerType.TOR_AU) continue
-            if (runCatching { bearer.send(destination, payload) }.getOrDefault(false)) {
-                accepted += 1
-            }
+        for (bearer in upNonTor()) {
+            if (trySend(bearer, destination, payload)) accepted += 1
         }
         return accepted
     }
@@ -51,15 +50,12 @@ class BearerManager(
      * Never transmits the same payload twice.
      */
     suspend fun send(destination: ByteArray, payload: ByteArray): Boolean {
-        val order = BALANCED_PRIORITY
-        val up = bearers
-            .filter { it.isUp.value && it.type != BearerType.TOR_AU }
-            .sortedBy { b ->
-                val i = order.indexOf(b.type)
-                if (i < 0) Int.MAX_VALUE else i
-            }
+        val up = upNonTor().sortedBy { b ->
+            val i = BALANCED_PRIORITY.indexOf(b.type)
+            if (i < 0) Int.MAX_VALUE else i
+        }
         for (b in up) {
-            if (runCatching { b.send(destination, payload) }.getOrDefault(false)) return true
+            if (trySend(b, destination, payload)) return true
         }
         return false
     }
@@ -74,6 +70,12 @@ class BearerManager(
             else -> ConnectionState.SEARCHING
         }
     }
+
+    private fun upNonTor(): List<Bearer> =
+        bearers.filter { it.isUp.value && it.type != BearerType.TOR_AU }
+
+    private suspend fun trySend(bearer: Bearer, destination: ByteArray, payload: ByteArray): Boolean =
+        runCatching { bearer.send(destination, payload) }.getOrDefault(false)
 
     companion object {
         private val BALANCED_PRIORITY = listOf(
