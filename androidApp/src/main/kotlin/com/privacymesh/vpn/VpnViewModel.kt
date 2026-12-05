@@ -5,6 +5,7 @@ import android.content.SharedPreferences
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.privacymesh.core.network.MeshPreferences
+import com.privacymesh.core.routing.PathSelector
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -15,6 +16,7 @@ import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.launch
 
 /** Lifecycle of the device-wide PrivacyMesh VPN. */
 enum class VpnState {
@@ -54,6 +56,7 @@ internal object VpnStateStore {
 class VpnViewModel @Inject constructor(
     @ApplicationContext private val context: Context,
     preferences: MeshPreferences,
+    private val pathSelector: PathSelector,
 ) : ViewModel() {
 
     val vpnState: StateFlow<VpnState> = callbackFlow {
@@ -79,6 +82,13 @@ class VpnViewModel @Inject constructor(
         )
 
     init {
+        viewModelScope.launch {
+            pathSelector.routeProposalFlow.collect { proposal ->
+                // Auto-approve so select() cannot hang if the UI never collects.
+                // RouteApprovalScreen overlay can replace this later.
+                proposal.approval.complete(true)
+            }
+        }
         // Auto-connect on first launch. Subsequent launches restore service state from VpnStateStore.
         val prefs = VpnStateStore.prefs(context)
         val firstLaunch = prefs.getBoolean(VpnStateStore.KEY_FIRST_LAUNCH, true)
