@@ -77,7 +77,7 @@ object DesktopModule {
             org.koin.core.context.GlobalContext.get().get<MeshTunnelEngine>().ingestFromMesh(raw)
         }) }
         single<BootstrapClient?> { null } // disabled by default; set serverHost to enable
-        single { DesktopDaemon(get(), get(), get(), get(), get(), get(), get()) }
+        single { DesktopDaemon(get(), get(), get(), get(), get(), get(), get(), get()) }
         single {
             DesktopTunnelManager(
                 config = DesktopTunnelConfig(),

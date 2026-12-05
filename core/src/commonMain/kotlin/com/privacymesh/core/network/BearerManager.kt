@@ -19,6 +19,9 @@ class BearerManager(
     private val _state = MutableStateFlow(ConnectionState.SEARCHING)
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
 
+    /** Fired from [refresh] when at least one bearer reports isUp. */
+    var onBearerUp: (() -> Unit)? = null
+
     suspend fun startAll() {
         bearers.forEach { it.start() }
         refresh()
@@ -70,6 +73,9 @@ class BearerManager(
             up.isEmpty() -> ConnectionState.OFFLINE
             up.any { it.isRf } -> ConnectionState.CONNECTED
             else -> ConnectionState.SEARCHING
+        }
+        if (up.isNotEmpty()) {
+            onBearerUp?.invoke()
         }
     }
 

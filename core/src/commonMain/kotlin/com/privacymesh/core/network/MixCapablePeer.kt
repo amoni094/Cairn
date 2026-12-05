@@ -1,5 +1,7 @@
 package com.privacymesh.core.network
 
+import com.privacymesh.core.routing.BearerType
+
 /**
  * MIX_CAPABLE / INTERNET_CAPABLE view of a peer announce. Internet-only nodes
  * are never mix-capable.
@@ -14,4 +16,6 @@ data class MixCapablePeer(
     val jurisdiction: String? = null,
     val bandwidthKbps: Int = 0,
     val relayPublicKey: ByteArray? = null,
+    val inboundBearer: BearerType = BearerType.WIFI_LAN,
+    val rfNeighbourhood: String? = null,
 )

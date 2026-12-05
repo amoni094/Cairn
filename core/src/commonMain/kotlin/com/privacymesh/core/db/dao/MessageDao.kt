@@ -9,4 +9,8 @@ interface MessageDao {
     suspend fun latest(conversationId: Long): MessageEntity?
     suspend fun insert(message: MessageEntity): Long
     suspend fun updateStatus(id: Long, status: String)
+    suspend fun countQueued(): Int
+    suspend fun deleteOldestQueued()
+    suspend fun deleteOlderThan(cutoff: Long)
+    suspend fun listQueued(): List<MessageEntity>
 }

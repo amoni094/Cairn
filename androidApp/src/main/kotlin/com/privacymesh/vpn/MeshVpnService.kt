@@ -164,7 +164,8 @@ class MeshVpnService : VpnService() {
                 when {
                     n < 0 -> break
                     n == 0 -> delay(NON_BLOCKING_IDLE_MS)
-                    else -> engine.ingestFromTun(buffer.copyOf(n))
+                    else -> runCatching { engine.ingestFromTun(buffer.copyOf(n)) }
+                        .onFailure { e -> SecureLog.e(TAG, "ingestFromTun error; dropping packet", e) }
                 }
             }
         }

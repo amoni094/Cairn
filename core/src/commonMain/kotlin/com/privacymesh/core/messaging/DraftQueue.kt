@@ -5,7 +5,6 @@ import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.network.ReticulumBridge
-import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.routing.PathSelector
 import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
@@ -20,6 +19,10 @@ import kotlinx.coroutines.withContext
 /**
  * Outbound queue. MAX_PRIVACY messages never flush over a path that failed
  * diversity checks. Drafts persist as STATUS_QUEUED rows.
+ *
+ * Cap [MAX_QUEUED], 7-day TTL, and [flushQueued] keep the table bounded.
+ * Sphinx wrap requires exactly [SphinxLayer.HOPS]; extra hops are truncated,
+ * fewer hops fail the draft instead of parking it forever.
  */
 @Singleton
 class DraftQueue @Inject constructor(
@@ -42,11 +45,37 @@ class DraftQueue @Inject constructor(
     )
 
     /**
+     * Drop queued rows older than [TTL_MS]. Call on daemon boot.
+     */
+    suspend fun warmup() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            messages.deleteOlderThan(System.currentTimeMillis() - TTL_MS)
+        }
+    }
+
+    /**
+     * Re-attempt every STATUS_QUEUED row. Invoked after bearers come up.
+     */
+    suspend fun flushQueued() = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            messages.deleteOlderThan(System.currentTimeMillis() - TTL_MS)
+            val queued = messages.listQueued()
+            for (row in queued) {
+                val conversation = conversations.get(row.conversationId) ?: continue
+                trySend(row.id, row.routingProfile, row.content, conversation.peerMeshId)
+            }
+        }
+    }
+
+    /**
      * Seal [draft] into a queued outbound row and attempt an immediate send.
      * Returns the message row id on success.
      */
     suspend fun enqueue(draft: Draft): AppResult<Long> = withContext(Dispatchers.IO) {
         mutex.withLock {
+            if (messages.countQueued() >= MAX_QUEUED) {
+                messages.deleteOldestQueued()
+            }
             val profile = draft.profileOverride ?: preferences.profile()
             val meshId = keys.meshId().getOrNull()
                 ?: return@withLock AppResult.Failure("No mesh identity")
@@ -101,11 +130,11 @@ class DraftQueue @Inject constructor(
             val idHex = peer.meshId.joinToString("") { b -> "%02x".format(b) }
             PathSelector.CandidateHop(
                 peer = peer,
-                inboundBearer = if (peer.interfaceIsRf) BearerType.WIFI_LAN else BearerType.INTERNET_TCP,
+                inboundBearer = peer.inboundBearer,
                 estimatedRttMs = DEFAULT_ESTIMATED_RTT_MS,
                 loopFailRate = 0.0,
                 geographicRegion = peer.jurisdiction ?: UNKNOWN_REGION,
-                rfNeighbourhood = idHex,
+                rfNeighbourhood = peer.rfNeighbourhood ?: idHex,
                 inviteLineage = idHex,
             )
         }
@@ -122,16 +151,21 @@ class DraftQueue @Inject constructor(
                 return
             }
             is AppResult.Success -> {
-                val hops = path.value.hops.map { hop ->
+                val mapped = path.value.hops.map { hop ->
                     SphinxLayer.MixHop(
                         publicKey = hop.peer.mixPublicKey,
                         destinationHash = hop.peer.meshId.copyOf(SphinxLayer.DEST_LEN),
                         delayBucket = 0,
                     )
                 }
-                if (hops.size != SphinxLayer.HOPS) {
-                    messages.mark(id, MessageRepository.STATUS_QUEUED)
-                    return
+                val hops = when {
+                    mapped.size > SphinxLayer.HOPS -> mapped.take(SphinxLayer.HOPS)
+                    mapped.size < SphinxLayer.HOPS -> {
+                        SecureLog.w(TAG, "insufficient_hops: ${mapped.size} < ${SphinxLayer.HOPS}")
+                        messages.mark(id, MessageRepository.STATUS_FAILED)
+                        return
+                    }
+                    else -> mapped
                 }
                 when (val pkt = sphinx.wrap(hops, wire)) {
                     is AppResult.Success -> {
@@ -150,8 +184,10 @@ class DraftQueue @Inject constructor(
         }
     }
 
-    private companion object {
+    companion object {
         const val TAG = "DraftQueue"
+        const val MAX_QUEUED = 500
+        const val TTL_MS = 7L * 24 * 3600 * 1000
         const val DEFAULT_ESTIMATED_RTT_MS = 50L
         const val UNKNOWN_REGION = "UN"
     }

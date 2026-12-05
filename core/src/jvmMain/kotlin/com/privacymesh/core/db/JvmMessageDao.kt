@@ -51,6 +51,35 @@ internal class JvmMessageDao(
         flows.keys.forEach { publish(it) }
     }
 
+    override suspend fun countQueued(): Int =
+        db.queryInt("SELECT COUNT(*) FROM $TABLE WHERE status=?") {
+            it.setString(1, QUEUED)
+        }
+
+    override suspend fun deleteOldestQueued() {
+        db.update(
+            "DELETE FROM $TABLE WHERE id = (SELECT id FROM $TABLE WHERE status=? ORDER BY timestamp ASC LIMIT 1)",
+        ) {
+            it.setString(1, QUEUED)
+        }
+        flows.keys.forEach { publish(it) }
+    }
+
+    override suspend fun deleteOlderThan(cutoff: Long) {
+        db.update("DELETE FROM $TABLE WHERE status=? AND timestamp < ?") {
+            it.setString(1, QUEUED)
+            it.setLong(2, cutoff)
+        }
+        flows.keys.forEach { publish(it) }
+    }
+
+    override suspend fun listQueued(): List<MessageEntity> =
+        db.queryList(
+            "SELECT * FROM $TABLE WHERE status=? ORDER BY timestamp ASC",
+            { it.setString(1, QUEUED) },
+            ::read,
+        )
+
     private fun publish(conversationId: Long) {
         synchronized(flows) {
             flows[conversationId]?.value = load(conversationId)
@@ -76,5 +105,6 @@ internal class JvmMessageDao(
 
     private companion object {
         const val TABLE = DatabaseNames.TABLE_MESSAGES
+        const val QUEUED = "queued"
     }
 }

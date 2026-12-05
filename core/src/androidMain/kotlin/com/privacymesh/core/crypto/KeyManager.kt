@@ -32,6 +32,8 @@ actual class KeyManager actual constructor(
     @Volatile
     private var cachedPassphrase: ByteArray? = null
 
+    private val rotationListeners = java.util.concurrent.CopyOnWriteArrayList<suspend () -> Unit>()
+
     private fun wrappingKey(): SecretKey {
         if (keyStore.containsAlias(ALIAS_WRAP)) {
             val entry = keyStore.getEntry(ALIAS_WRAP, null)
@@ -81,15 +83,13 @@ actual class KeyManager actual constructor(
             packed.wipe()
             return AppResult.Failure("wrapped blob truncated")
         }
+        val iv = packed.copyOfRange(0, GCM_IV_BYTES)
+        val ciphertext = packed.copyOfRange(GCM_IV_BYTES, packed.size)
+        packed.wipe()
         return try {
-            val iv = packed.copyOfRange(0, GCM_IV_BYTES)
-            val ciphertext = packed.copyOfRange(GCM_IV_BYTES, packed.size)
-            packed.wipe()
             val cipher = Cipher.getInstance(TRANSFORMATION)
             cipher.init(Cipher.DECRYPT_MODE, wrappingKey(), GCMParameterSpec(GCM_TAG_BITS, iv))
             val plain = cipher.doFinal(ciphertext)
-            iv.wipe()
-            ciphertext.wipe()
             if (plain.size != expectedSize) {
                 plain.wipe()
                 AppResult.Failure("unwrapped length mismatch")
@@ -100,6 +100,9 @@ actual class KeyManager actual constructor(
             AppResult.Failure("keystore unwrap auth failed", e)
         } catch (t: Throwable) {
             AppResult.Failure("keystore unwrap failed", t)
+        } finally {
+            iv.fill(0)
+            ciphertext.fill(0)
         }
     }
 
@@ -183,6 +186,10 @@ actual class KeyManager actual constructor(
         cachedPassphrase = null
     }
 
+    actual fun registerRotationListener(fn: suspend () -> Unit) {
+        rotationListeners += fn
+    }
+
     actual suspend fun rotateIdentity(): AppResult<Unit> {
         wipeSessionKeys()
         val file = seedFile()
@@ -201,6 +208,7 @@ actual class KeyManager actual constructor(
             when (val w = wrap(fresh, file)) {
                 is AppResult.Failure -> w
                 is AppResult.Success -> {
+                    rotationListeners.forEach { it() }
                     SecureLog.i(TAG) { "identity rotated" }
                     AppResult.Success(Unit)
                 }

@@ -20,6 +20,8 @@ internal class AndroidReplayTagDao(
         room.deleteOlderThan(epoch)
     }
 
+    override suspend fun pruneOlderThan(epoch: Long): Int = room.pruneOlderThan(epoch)
+
     override suspend fun wipeAll() {
         room.wipeAll()
     }

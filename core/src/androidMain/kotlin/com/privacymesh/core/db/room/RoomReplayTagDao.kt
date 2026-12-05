@@ -22,6 +22,9 @@ interface RoomReplayTagDao {
     @Query("DELETE FROM replay_tags WHERE epoch < :epoch")
     suspend fun deleteOlderThan(epoch: Long)
 
+    @Query("DELETE FROM replay_tags WHERE epoch < :epoch")
+    suspend fun pruneOlderThan(epoch: Long): Int
+
     @Query("DELETE FROM replay_tags")
     suspend fun wipeAll()
 }

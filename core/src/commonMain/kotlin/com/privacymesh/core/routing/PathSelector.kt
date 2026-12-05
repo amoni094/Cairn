@@ -64,6 +64,10 @@ class PathSelector @Inject constructor(
      * Select a path or queue. Never flush over a path that failed neighbourhood,
      * invite-lineage, AU, or mix-capable checks, regardless of queue age.
      *
+     * Hop count follows [AdvancedRoutingConfig.maxHops] / destination table and
+     * may differ from [com.privacymesh.core.crypto.SphinxLayer.HOPS]. Callers
+     * that wrap Sphinx (DraftQueue) must coerce or fail the draft.
+     *
      * When [AdvancedRoutingConfig.requireRouteApproval] is true, emits a
      * [RouteProposal] and suspends until the UI completes [RouteProposal.approval]
      * or [AdvancedRoutingConfig.approvalTimeoutMs] elapses.
@@ -95,15 +99,14 @@ class PathSelector @Inject constructor(
         val mixable = candidates.filter { hop ->
             hop.peer.isMixCapable &&
                 hop.peer.interfaceIsRf &&
-                !isAu(hop.peer.jurisdiction) &&
-                !isAu(hop.geographicRegion)
+                hopAllowedJurisdiction(profile, hop)
         }
         if (mixable.size < hopCount) {
             return AppResult.Failure("Fewer than $hopCount MIX_CAPABLE RF peers; queue and retry")
         }
         val pools = ArrayList<List<CandidateHop>>(hopCount)
         for (i in 0 until hopCount) {
-            val filtered = filterHop(i, hopCount, mixable, active, table)
+            val filtered = filterHop(i, hopCount, mixable, active, table, profile)
             if (filtered.isEmpty()) {
                 return AppResult.Failure("no peers satisfy hop $i constraints — message queued")
             }
@@ -184,11 +187,12 @@ class PathSelector @Inject constructor(
         pool: List<CandidateHop>,
         active: AdvancedRoutingConfig,
         table: RoutingTable?,
+        profile: RoutingProfile,
     ): List<CandidateHop> {
         val constraint = table?.hopConstraints?.firstOrNull { it.hopIndex == hopIndex }
             ?: table?.hopConstraints?.getOrNull(hopIndex)
         val useTable = table != null
-        return pool.filter { hop -> hopAllowed(hop, hopIndex, hopCount, active, constraint, useTable) }
+        return pool.filter { hop -> hopAllowed(hop, hopIndex, hopCount, active, constraint, useTable, profile) }
     }
 
     private fun hopAllowed(
@@ -198,8 +202,9 @@ class PathSelector @Inject constructor(
         active: AdvancedRoutingConfig,
         constraint: HopConstraint?,
         useTable: Boolean,
+        profile: RoutingProfile,
     ): Boolean {
-        if (isAu(hop.peer.jurisdiction) || isAu(hop.geographicRegion)) return false
+        if (!hopAllowedJurisdiction(profile, hop)) return false
         if (hop.inboundBearer == BearerType.TOR_AU) return false
         if (!useTable && !globalBearerAllowed(hop.inboundBearer, hopIndex, hopCount, active)) return false
         if (constraint != null && !constraintAllows(hop, constraint)) return false
@@ -280,7 +285,16 @@ class PathSelector @Inject constructor(
         return false
     }
 
-    private fun isAu(code: String?): Boolean = code.equals(HARD_REJECT_JURISDICTION, ignoreCase = true)
+    private fun hopAllowedJurisdiction(profile: RoutingProfile, hop: CandidateHop): Boolean {
+        val jurisdiction = hop.peer.jurisdiction
+        if (profile == RoutingProfile.MAX_PRIVACY && jurisdiction.isNullOrBlank()) return false
+        return !isAu(jurisdiction) && !isAu(hop.geographicRegion)
+    }
+
+    private fun isAu(code: String?): Boolean {
+        val c = code?.uppercase() ?: return false
+        return c == "AU" || c.startsWith("AU-") || c == "AUS" || c in AU_EXTERNAL_TERRITORIES
+    }
 
     private fun score(hops: List<CandidateHop>, profile: RoutingProfile): Double {
         val links = hops.map { it.inboundBearer }
@@ -310,6 +324,7 @@ class PathSelector @Inject constructor(
         const val LOOP_PENALTY_WEIGHT = 4.0
         const val PROPOSAL_BUFFER = 8
         const val HARD_REJECT_JURISDICTION = "AU"
+        private val AU_EXTERNAL_TERRITORIES = setOf("CX", "CC", "NF", "HM")
         const val FAILURE_ROUTE_REJECTED = "route rejected or timed out — message queued"
     }
 }

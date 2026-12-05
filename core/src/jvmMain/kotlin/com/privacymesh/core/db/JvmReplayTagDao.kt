@@ -28,6 +28,9 @@ internal class JvmReplayTagDao(
         db.update("DELETE FROM $TABLE WHERE epoch < ?") { it.setLong(1, epoch) }
     }
 
+    override suspend fun pruneOlderThan(epoch: Long): Int =
+        db.update("DELETE FROM $TABLE WHERE epoch < ?") { it.setLong(1, epoch) }
+
     override suspend fun wipeAll() {
         db.update("DELETE FROM $TABLE")
     }

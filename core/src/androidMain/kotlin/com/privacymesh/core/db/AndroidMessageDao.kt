@@ -22,4 +22,17 @@ internal class AndroidMessageDao(
     override suspend fun updateStatus(id: Long, status: String) {
         room.updateStatus(id, status)
     }
+
+    override suspend fun countQueued(): Int = room.countQueued()
+
+    override suspend fun deleteOldestQueued() {
+        room.deleteOldestQueued()
+    }
+
+    override suspend fun deleteOlderThan(cutoff: Long) {
+        room.deleteOlderThan(cutoff)
+    }
+
+    override suspend fun listQueued(): List<MessageEntity> =
+        room.listQueued().map { it.toCommon() }
 }

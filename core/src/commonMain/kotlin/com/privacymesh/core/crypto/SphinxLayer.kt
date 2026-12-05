@@ -84,13 +84,16 @@ class SphinxLayer @Inject constructor() {
                     shared[i] = ss
                     keys[i] = HopKeys.derive(ss)
                     val blind = HkdfSha256.derive(ss, LABEL_BLIND, KEY_LEN)
-                    alpha = Curve25519.blind(alpha, blind)
-                    // Accumulate: newPriv = priv * blind (mod group order) so that
-                    // X25519(newPriv, hop_pub) == X25519(hop_priv, alpha) for all future hops.
-                    val newPriv = Curve25519.scalarProduct(priv, blind)
-                    if (priv !== ephemeral) priv.fill(0)
-                    blind.fill(0)
-                    priv = newPriv
+                    try {
+                        alpha = Curve25519.blind(alpha, blind)
+                        // Accumulate: newPriv = priv * blind (mod group order) so that
+                        // X25519(newPriv, hop_pub) == X25519(hop_priv, alpha) for all future hops.
+                        val newPriv = Curve25519.scalarProduct(priv, blind)
+                        if (priv !== ephemeral) priv.fill(0)
+                        priv = newPriv
+                    } finally {
+                        blind.fill(0)
+                    }
                 } finally {
                     ss.fill(0)
                 }
@@ -173,7 +176,12 @@ class SphinxLayer @Inject constructor() {
             rest.copyInto(nextBeta, 0, 0, rest.size)
             // Append the last BLOCK_LEN bytes of the PRG stream as the new filler tail.
             prg.copyInto(nextBeta, rest.size, BETA_LEN - BLOCK_LEN, BETA_LEN)
-            val nextAlpha = Curve25519.blind(packet.alpha, HkdfSha256.derive(ss, LABEL_BLIND, KEY_LEN))
+            val blind = HkdfSha256.derive(ss, LABEL_BLIND, KEY_LEN)
+            val nextAlpha = try {
+                Curve25519.blind(packet.alpha, blind)
+            } finally {
+                blind.fill(0)
+            }
             val nextPayload = ChaCha20.xor(keys.payload, keys.nonce, packet.payload)
             val replayTag = HkdfSha256.derive(ss, LABEL_REPLAY, KEY_LEN)
             return AppResult.Success(

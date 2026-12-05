@@ -3,6 +3,7 @@ package com.privacymesh.desktop.daemon
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.ReplayCache
 import com.privacymesh.core.crypto.SphinxLayer
+import com.privacymesh.core.messaging.DraftQueue
 import com.privacymesh.core.network.AnnounceHandler
 import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.InboundPacketHandler
@@ -31,13 +32,19 @@ class DesktopDaemon(
     private val keys: KeyManager,
     private val replayCache: ReplayCache,
     private val inbound: InboundPacketHandler,
+    private val draftQueue: DraftQueue,
     private val bootstrapClient: BootstrapClient? = null,
 ) {
     private var scope: CoroutineScope? = null
     private val lifecycle = Mutex()
+    private var rotationWired = false
 
     suspend fun start() = lifecycle.withLock {
         if (scope != null) return@withLock
+        if (!rotationWired) {
+            keys.registerRotationListener(replayCache::wipeOnKeyRotation)
+            rotationWired = true
+        }
         val started = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope = started
         bootWithBackoff(started)
@@ -49,8 +56,11 @@ class DesktopDaemon(
             val booted = runCatching {
                 reticulum.start()
                 replayCache.warmup()
+                draftQueue.warmup()
                 started.wireInbound()
+                bearers.onBearerUp = { started.launch { draftQueue.flushQueued() } }
                 bearers.startAll()
+                draftQueue.flushQueued()
                 bootstrapClient?.let { client ->
                     runCatching {
                         val pub = when (val r = keys.identityPublicKey()) {

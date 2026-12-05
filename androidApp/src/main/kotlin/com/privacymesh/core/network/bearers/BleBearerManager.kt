@@ -90,6 +90,7 @@ class BleBearerManager @Inject constructor(
 
     @SuppressLint("MissingPermission")
     override suspend fun stop() {
+        onPacket = null
         val scanner = context.getSystemService(BluetoothManager::class.java)
             ?.adapter
             ?.bluetoothLeScanner

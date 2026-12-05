@@ -16,7 +16,7 @@ import com.privacymesh.core.db.ProfileConverters
         RoomReplayTag::class,
     ],
     version = 2,
-    exportSchema = false,
+    exportSchema = true,
 )
 @TypeConverters(ProfileConverters::class)
 abstract class PrivacyMeshRoom : RoomDatabase() {

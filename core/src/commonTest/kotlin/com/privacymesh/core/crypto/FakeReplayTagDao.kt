@@ -27,6 +27,12 @@ internal class FakeReplayTagDao : ReplayTagDao {
         rows.removeAll { it.epoch < epoch }
     }
 
+    override suspend fun pruneOlderThan(epoch: Long): Int {
+        val before = rows.size
+        rows.removeAll { it.epoch < epoch }
+        return before - rows.size
+    }
+
     override suspend fun wipeAll() {
         rows.clear()
     }

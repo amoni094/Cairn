@@ -37,6 +37,8 @@ actual class KeyManager actual constructor(
     @Volatile
     private var cachedPassphrase: ByteArray? = null
 
+    private val rotationListeners = java.util.concurrent.CopyOnWriteArrayList<suspend () -> Unit>()
+
     private fun defaultConfigDir(): String {
         val home = System.getProperty("user.home") ?: "."
         return File(home, ".config/privacymesh").absolutePath
@@ -206,6 +208,10 @@ actual class KeyManager actual constructor(
         cachedPassphrase = null
     }
 
+    actual fun registerRotationListener(fn: suspend () -> Unit) {
+        rotationListeners += fn
+    }
+
     actual suspend fun rotateIdentity(): AppResult<Unit> {
         wipeSessionKeys()
         return try {
@@ -233,6 +239,7 @@ actual class KeyManager actual constructor(
                 password.fill('\u0000')
             }
             SecureLog.i(TAG) { "identity rotated" }
+            rotationListeners.forEach { it() }
             AppResult.Success(Unit)
         } catch (t: Throwable) {
             AppResult.Failure("rotate failed", t)

@@ -9,5 +9,6 @@ interface ReplayTagDao {
     suspend fun count(tagHash: ByteArray): Int
     suspend fun insert(tag: ReplayTagEntity): Long
     suspend fun deleteOlderThan(epoch: Long)
+    suspend fun pruneOlderThan(epoch: Long): Int
     suspend fun wipeAll()
 }

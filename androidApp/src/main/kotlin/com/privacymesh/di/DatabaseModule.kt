@@ -18,7 +18,6 @@ import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 
 @Module
 @InstallIn(SingletonComponent::class)
@@ -34,12 +33,12 @@ object DatabaseModule {
         keyManager: KeyManager,
     ): AppDatabase {
         AndroidPlatformContext.application = context.applicationContext
-        val passphrase = runBlocking {
-            withContext(Dispatchers.IO) {
-                when (val r = keyManager.databasePassphrase()) {
-                    is AppResult.Success -> r.value
-                    is AppResult.Failure -> error("database passphrase unavailable: ${r.message}")
-                }
+        // This runs on the Hilt component init thread — ensure injected on a
+        // background thread or via lazy. Dispatchers.IO unblocks the binder.
+        val passphrase = runBlocking(Dispatchers.IO) {
+            when (val r = keyManager.databasePassphrase()) {
+                is AppResult.Success -> r.value
+                is AppResult.Failure -> error("database passphrase unavailable: ${r.message}")
             }
         }
         return try {

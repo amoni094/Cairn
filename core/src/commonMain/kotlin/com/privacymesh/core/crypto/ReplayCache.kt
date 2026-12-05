@@ -5,7 +5,6 @@ import javax.inject.Singleton
 
 import com.privacymesh.core.db.dao.ReplayTagDao
 import com.privacymesh.core.db.entities.ReplayTagEntity
-import com.privacymesh.core.util.constantTimeEquals
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -31,15 +30,19 @@ class ReplayCache @Inject constructor(
         mutex.withLock {
             bloom.fill(false)
             dao.allHashes().forEach { bloomInsert(it) }
+            // Keep yesterday + today; epoch is TTL metadata, not a membership boundary.
+            val today = epochDay()
+            dao.pruneOlderThan(today - 1)
+            bloom.fill(false)
+            dao.allHashes().forEach { bloomInsert(it) }
         }
     }
 
-    /** True if [tag] is already stored for [epoch]. */
+    /** True if [tag] is already stored in any epoch. [epoch] is unused for membership. */
     suspend fun seen(tag: ByteArray, epoch: Long): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (!bloomMaybe(tag)) return@withLock false
-            val rows = dao.tagsForEpoch(epoch)
-            rows.any { it.constantTimeEquals(tag) }
+            dao.count(tag) > 0
         }
     }
 
@@ -50,10 +53,10 @@ class ReplayCache @Inject constructor(
         }
     }
 
-    /** True if [tag] was already recorded. Records it otherwise. Atomic under [mutex]. */
+    /** True if [tag] was already recorded in any epoch. Records it otherwise. Atomic under [mutex]. */
     suspend fun checkAndRemember(tag: ByteArray, epoch: Long): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (bloomMaybe(tag) && dao.tagsForEpoch(epoch).any { it.constantTimeEquals(tag) }) {
+            if (bloomMaybe(tag) && dao.count(tag) > 0) {
                 return@withLock true
             }
             record(tag, epoch)
@@ -111,6 +114,8 @@ class ReplayCache @Inject constructor(
         val h3 = (a ushr 16).mod(BLOOM_M)
         return Triple(h1, h2, h3)
     }
+
+    private fun epochDay(): Long = System.currentTimeMillis() / 86_400_000L
 
     companion object {
         private const val BLOOM_M = 1 shl 16

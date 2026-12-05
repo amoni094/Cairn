@@ -49,8 +49,14 @@ expect class KeyManager(nacl: NaclBridge, filesDirPath: String) {
     fun wipeSessionKeys()
 
     /**
+     * Register a callback invoked after a successful [rotateIdentity].
+     * MeshDaemon wires [ReplayCache.wipeOnKeyRotation] here to avoid a KeyManager↔ReplayCache cycle.
+     */
+    fun registerRotationListener(fn: suspend () -> Unit)
+
+    /**
      * Delete the identity seed blob so the next unwrap generates a new seed.
-     * Callers MUST also wipe [com.privacymesh.core.crypto.ReplayCache] afterwards.
+     * Registered rotation listeners (replay-cache wipe) run after a successful rotation.
      */
     suspend fun rotateIdentity(): AppResult<Unit>
 }

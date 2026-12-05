@@ -114,6 +114,7 @@ class AnnounceHandler @Inject constructor(
             relayPublicKey = relayPublicKey,
             interfaceIsRf = bearer.isRf,
             lastSeenMs = System.currentTimeMillis(),
+            inboundBearer = bearer,
         )
     }
 

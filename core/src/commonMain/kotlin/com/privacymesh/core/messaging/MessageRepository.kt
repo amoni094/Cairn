@@ -44,6 +44,22 @@ class MessageRepository @Inject constructor(
         messageDao.updateStatus(id, status)
     }
 
+    suspend fun countQueued(): Int = withContext(Dispatchers.IO) {
+        messageDao.countQueued()
+    }
+
+    suspend fun deleteOldestQueued() = withContext(Dispatchers.IO) {
+        messageDao.deleteOldestQueued()
+    }
+
+    suspend fun deleteOlderThan(cutoff: Long) = withContext(Dispatchers.IO) {
+        messageDao.deleteOlderThan(cutoff)
+    }
+
+    suspend fun listQueued(): List<MessageEntity> = withContext(Dispatchers.IO) {
+        messageDao.listQueued()
+    }
+
     companion object {
         const val STATUS_QUEUED = "queued"
         const val STATUS_SENT = "sent"

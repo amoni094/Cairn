@@ -28,6 +28,7 @@ class WifiLanBearerManager @Inject constructor(
     private var nsdManager: NsdManager? = null
     private var registrationListener: NsdManager.RegistrationListener? = null
     private var discoveryListener: NsdManager.DiscoveryListener? = null
+    @Volatile private var stopGen = 0
 
     override suspend fun start() {
         val nsd = context.getSystemService(Context.NSD_SERVICE) as? NsdManager
@@ -37,6 +38,7 @@ class WifiLanBearerManager @Inject constructor(
             return
         }
         nsdManager = nsd
+        val gen = stopGen
 
         val suffix = ByteArray(2).also { SecureRandom().nextBytes(it) }
             .joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
@@ -48,6 +50,7 @@ class WifiLanBearerManager @Inject constructor(
 
         val reg = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
+                if (gen != stopGen) return
                 _isUp.value = true
                 SecureLog.d(TAG) { "NSD service registered" }
             }
@@ -103,6 +106,7 @@ class WifiLanBearerManager @Inject constructor(
     }
 
     override suspend fun stop() {
+        stopGen += 1
         val nsd = nsdManager
         val reg = registrationListener
         val disc = discoveryListener

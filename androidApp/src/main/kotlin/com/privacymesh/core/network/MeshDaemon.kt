@@ -16,6 +16,7 @@ import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.ReplayCache
 import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.db.AppDatabase
+import com.privacymesh.core.messaging.DraftQueue
 import com.privacymesh.core.network.bearers.BleBearerManager
 import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.routing.RoutingProfile
@@ -46,6 +47,7 @@ class MeshDaemon : Service() {
     @Inject lateinit var preferences: MeshPreferences
     @Inject lateinit var replayCache: ReplayCache
     @Inject lateinit var inbound: InboundPacketHandler
+    @Inject lateinit var draftQueue: DraftQueue
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var restartAttempt = 0
@@ -56,6 +58,7 @@ class MeshDaemon : Service() {
         super.onCreate()
         ensureChannel()
         startInForeground()
+        keyManager.registerRotationListener(replayCache::wipeOnKeyRotation)
         scope.launch { bootWithBackoff() }
     }
 
@@ -101,8 +104,11 @@ class MeshDaemon : Service() {
             val started = runCatching {
                 reticulum.start()
                 replayCache.warmup()
+                draftQueue.warmup()
                 wireInbound()
+                bearers.onBearerUp = { scope.launch { draftQueue.flushQueued() } }
                 bearers.startAll()
+                draftQueue.flushQueued()
                 reticulum.announce()
             }
             if (started.isSuccess) {

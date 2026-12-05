@@ -72,6 +72,7 @@ class TcpBearerManager(
 
     override suspend fun stop() = withContext(Dispatchers.IO) {
         lifecycle.withLock {
+            inbound = null
             scope?.cancel()
             peers.clear()
             scope = null
