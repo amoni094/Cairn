@@ -106,6 +106,23 @@ Minimum Android API: 26. JVM minimum: JDK 17.
 
 ---
 
+## Installation
+
+**Android:**
+- Download `PrivacyMesh-0.1.0.apk` from the latest GitHub Release
+- Enable "Install from unknown sources" in Android Settings > Security
+- Tap the APK to install
+- Or: F-Droid (once listed — see metadata/)
+- Minimum: Android 8.0 (API 26)
+
+**Quick start:**
+1. Open PrivacyMesh
+2. Tap Connect — Android will prompt to allow the VPN
+3. Select a routing profile (Balanced for everyday use, Max Privacy for sensitive work)
+4. The status bar shows the mesh connection state and hop count
+
+---
+
 ## Build
 
 Requires JDK 21 (Temurin recommended) and Android SDK for the Android target.

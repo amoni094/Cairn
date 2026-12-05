@@ -1,0 +1,20 @@
+Categories:
+  - Internet
+  - Security
+License: GPL-3.0-only
+SourceCode: https://github.com/privacymesh/privacy-mesh-kmp
+IssueTracker: https://github.com/privacymesh/privacy-mesh-kmp/issues
+
+AutoName: PrivacyMesh
+Summary: Sphinx onion-routed mesh VPN over BLE/WiFi/LoRa
+Description: |
+  PrivacyMesh routes all device traffic through a decentralised Sphinx onion mesh
+  using Bluetooth, Wi-Fi Direct, local Wi-Fi, and LoRa radio. No servers, no
+  infrastructure that can be compelled or shut down.
+
+Builds:
+  - versionName: '0.1.0'
+    versionCode: 1
+    commit: v0.1.0
+    gradle:
+      - yes
