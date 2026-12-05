@@ -45,6 +45,8 @@ compose.desktop {
                 bundleID = "com.privacymesh.desktop"
                 iconFile.set(file("src/main/resources/icon.icns"))
                 appStore = false
+                // Compose jpackage rejects 0.x for DMG (CFBundleVersion MAJOR must be > 0).
+                packageVersion = "1.0.0"
             }
             windows {
                 packageName = "PrivacyMesh"
