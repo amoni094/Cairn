@@ -20,11 +20,11 @@ internal class JvmReplayTagDao(
         db.queryInt("SELECT COUNT(*) FROM $TABLE WHERE tag_hash=?") { it.setBytes(1, tagHash) }
 
     override suspend fun insert(tag: ReplayTagEntity): Long =
-        db.insert("INSERT OR IGNORE INTO $TABLE(tag_hash, epoch, inserted_at) VALUES (?,?,?)") { ps ->
+        db.update("INSERT OR IGNORE INTO $TABLE(tag_hash, epoch, inserted_at) VALUES (?,?,?)") { ps ->
             ps.setBytes(1, tag.tagHash)
             ps.setLong(2, tag.epoch)
             ps.setLong(3, tag.insertedAt)
-        }
+        }.toLong()
 
     override suspend fun deleteOlderThan(epoch: Long) {
         db.update("DELETE FROM $TABLE WHERE epoch < ?") { it.setLong(1, epoch) }

@@ -14,7 +14,6 @@ import androidx.core.content.ContextCompat
 import com.privacymesh.R
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.ReplayCache
-import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.db.AppDatabase
 import com.privacymesh.core.messaging.DraftQueue
 import com.privacymesh.core.routing.LoopProbeDispatcher
@@ -122,6 +121,14 @@ class MeshDaemon : Service() {
                 scope.launch { rotateMixKeyLoop() }
                 scope.launch { sendSignedAnnounce() }
                 scope.launch { loopProbeDispatcher.runForever() }
+                val profile = preferences.profile()
+                if (profile.usesCoverTraffic) {
+                    // TODO: cover traffic emitter — required for mix anonymity against GPA; see Loopix paper § 4.3
+                    SecureLog.w(
+                        TAG,
+                        "WARNING: cover traffic not implemented; MAX_PRIVACY does not defend against global passive adversary",
+                    )
+                }
                 return
             }
             restartAttempt += 1
@@ -157,14 +164,14 @@ class MeshDaemon : Service() {
         }
         bearers.attachInbound { raw ->
             scope.launch {
-                if (raw.size == SphinxLayer.WIRE_LEN) inbound.handle(raw)
+                if (InboundPacketHandler.isOnionOrInner(raw)) inbound.handle(raw)
                 else announces.onAnnounce(raw, BearerType.WIFI_LAN)
             }
         }
         (bearers.getBearer(BearerType.BLE) as? BleBearerManager)?.let { ble ->
             ble.onPacket = { raw ->
                 scope.launch {
-                    if (raw.size == SphinxLayer.WIRE_LEN) inbound.handle(raw)
+                    if (InboundPacketHandler.isOnionOrInner(raw)) inbound.handle(raw)
                     else announces.onAnnounce(raw, BearerType.BLE)
                 }
             }

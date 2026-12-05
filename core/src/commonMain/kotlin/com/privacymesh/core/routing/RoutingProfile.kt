@@ -55,6 +55,7 @@ enum class RoutingProfile {
     }
 
     val usesCoverTraffic: Boolean
+        // TODO: cover traffic emitter — required for mix anonymity against GPA; see Loopix paper § 4.3
         get() = this == MAX_PRIVACY
 
     val usesSphinx: Boolean

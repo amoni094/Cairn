@@ -84,8 +84,8 @@ class VpnViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             pathSelector.routeProposalFlow.collect { proposal ->
+                // TODO: wire a real approval UI when requireRouteApproval=true
                 // Auto-approve so select() cannot hang if the UI never collects.
-                // RouteApprovalScreen overlay can replace this later.
                 proposal.approval.complete(true)
             }
         }

@@ -13,7 +13,17 @@ import com.privacymesh.core.util.wipe
 
 /**
  * Shared MAX_PRIVACY Sphinx wrap + first-hop send for Android VPN and desktop TUN.
- * Hop remap: hop[i] forwards to hop[i+1]; last hop forwards to [lastDest] (own mesh id).
+ * Hop remap: hop[i] forwards to hop[i+1]; last hop forwards to [lastDest].
+ *
+ * Two lastDest cases:
+ * - Loop probe: lastDest = sender mesh id so the exit mix returns the ACK to self
+ *   (see [com.privacymesh.core.routing.LoopProbeDispatcher]).
+ * - TUN / LXMF delivery: lastDest = recipient peer mesh id (the node that owns
+ *   the destination). Exit mix then [ReticulumBridge.send]s the peeled inner
+ *   to that peer, who [InboundPacketHandler.handle]s it as a non-WIRE_LEN inner.
+ *
+ * wrapAndSend has no IP→meshId map, so [recipientMeshId] defaults to self
+ * (mix-loop delay only). Pass the remote peer when the dest IP is owned by one.
  */
 object SphinxEgress {
     const val TAG = "SphinxEgress"
@@ -34,6 +44,7 @@ object SphinxEgress {
         bearers: BearerManager,
         keyManager: KeyManager,
         loopProbes: LoopProbeTracker,
+        recipientMeshId: ByteArray? = null,
     ) {
         val peers = tracker.mixSet()
         if (peers.isEmpty()) {
@@ -82,7 +93,9 @@ object SphinxEgress {
         }
         try {
             val firstHopDest = hops.first().destinationHash.copyOf(SphinxLayer.DEST_LEN)
-            val routedHops = remapHops(hops, ourMeshId)
+            // Loop probe / no IP map: lastDest = self. Remote TUN: lastDest = recipientMeshId.
+            val lastDest = recipientMeshId ?: ourMeshId
+            val routedHops = remapHops(hops, lastDest)
             when (val pkt = sphinx.wrap(routedHops, frame)) {
                 is AppResult.Success -> {
                     val wire = sphinx.encode(pkt.value)

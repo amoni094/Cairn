@@ -253,8 +253,9 @@ class LxmfSealedEnvelope @Inject constructor() {
     }
 
     companion object {
-        private const val VERSION: Byte = 0xA1.toByte() // Lives inside Sphinx, never on the mix wire
-        private const val VERSION_V2: Byte = 0xA2.toByte()
+        internal const val VERSION_V1: Byte = 0xA1.toByte() // Lives inside Sphinx, never on the mix wire
+        private const val VERSION: Byte = VERSION_V1
+        internal const val VERSION_V2: Byte = 0xA2.toByte()
         private const val VERSION_LEN = 1
         private const val X25519_LEN = 32
         private const val EPH_LEN = 32

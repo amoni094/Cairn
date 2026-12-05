@@ -2,12 +2,12 @@ package com.privacymesh.desktop.daemon
 
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.ReplayCache
-import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.messaging.DraftQueue
 import com.privacymesh.core.routing.LoopProbeDispatcher
 import com.privacymesh.core.network.AnnounceHandler
 import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.InboundPacketHandler
+import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.ReticulumBridge
 import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.util.AppResult
@@ -38,6 +38,7 @@ class DesktopDaemon(
     private val inbound: InboundPacketHandler,
     private val draftQueue: DraftQueue,
     private val loopProbeDispatcher: LoopProbeDispatcher,
+    private val preferences: MeshPreferences,
     private val bootstrapClient: BootstrapClient? = null,
 ) {
     private var scope: CoroutineScope? = null
@@ -87,6 +88,13 @@ class DesktopDaemon(
                 started.launch {
                     SecureLog.i(TAG) { "desktop daemon running" }
                 }
+                if (preferences.profile().usesCoverTraffic) {
+                    // TODO: cover traffic emitter — required for mix anonymity against GPA; see Loopix paper § 4.3
+                    SecureLog.w(
+                        TAG,
+                        "WARNING: cover traffic not implemented; MAX_PRIVACY does not defend against global passive adversary",
+                    )
+                }
                 return
             }
             SecureLog.w(TAG, "boot failed; backing off")
@@ -129,7 +137,7 @@ class DesktopDaemon(
         }
         bearers.attachInbound { raw ->
             launch {
-                if (raw.size == SphinxLayer.WIRE_LEN) inbound.handle(raw)
+                if (InboundPacketHandler.isOnionOrInner(raw)) inbound.handle(raw)
                 else announces.onAnnounce(raw, BearerType.WIFI_LAN)
             }
         }

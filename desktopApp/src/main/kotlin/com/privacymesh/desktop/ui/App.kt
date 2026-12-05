@@ -94,6 +94,8 @@ fun App(onClose: () -> Unit) {
         }
     }
     LaunchedEffect(pathSelector) {
+        // TODO: wire a real approval UI when requireRouteApproval=true
+        // RouteApprovalDialog below is that UI; do not auto-complete(true) here.
         pathSelector.routeProposalFlow.collect { pendingProposal = it }
     }
     DisposableEffect(Unit) {

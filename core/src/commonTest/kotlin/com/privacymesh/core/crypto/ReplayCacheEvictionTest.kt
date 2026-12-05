@@ -24,4 +24,20 @@ class ReplayCacheEvictionTest {
         assertFalse(cache.checkAndRemember(extra, 1L))
         assertTrue(cache.seen(extra, 1L))
     }
+
+    @Test
+    fun `duplicate insert does not inflate tagCount toward eviction`() = runTest {
+        val cache = ReplayCache(FakeReplayTagDao(), maxTags = 10, evictThreshold = 4)
+        cache.warmup()
+        val tags = (0 until 3).map { i -> ByteArray(32) { i.toByte() } }
+        tags.forEach { tag ->
+            assertFalse(cache.checkAndRemember(tag, epoch = 1L))
+        }
+        repeat(20) {
+            assertTrue(cache.checkAndRemember(tags[0], epoch = 1L))
+        }
+        assertTrue(cache.seen(tags[0], 1L))
+        assertTrue(cache.seen(tags[1], 1L))
+        assertTrue(cache.seen(tags[2], 1L))
+    }
 }

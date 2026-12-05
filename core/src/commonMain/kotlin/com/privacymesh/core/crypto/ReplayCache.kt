@@ -77,15 +77,18 @@ class ReplayCache(
 
     private suspend fun record(tag: ByteArray, epoch: Long) {
         bloomInsert(tag)
-        dao.insert(
+        val result = dao.insert(
             ReplayTagEntity(
                 tagHash = tag.copyOf(),
                 epoch = epoch,
                 insertedAt = System.currentTimeMillis(),
             ),
         )
-        tagCount += 1
-        evictIfNeeded()
+        // Room IGNORE → -1; JDBC INSERT OR IGNORE → 0 when the row already exists.
+        if (result > 0L) {
+            tagCount += 1
+            evictIfNeeded()
+        }
     }
 
     private suspend fun evictIfNeeded() {

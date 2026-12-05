@@ -7,6 +7,7 @@ import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.NaclBridge
 import com.privacymesh.core.crypto.ReplayCache
 import com.privacymesh.core.crypto.SphinxLayer
+import com.privacymesh.core.messaging.LxmfSealedEnvelope
 import com.privacymesh.core.routing.LoopProbeDispatcher
 import com.privacymesh.core.routing.LoopProbeTracker
 import com.privacymesh.core.routing.RoutingProfile
@@ -32,9 +33,12 @@ fun interface MeshLocalDelivery {
  * Order: replay tag from DH only → [ReplayCache.seen] → [SphinxLayer.processHop]
  * → [ReplayCache.checkAndRemember] on success (losers of the race drop) → forward.
  *
- * After peel: dest == self delivers inner locally (TUN frames or loop-probe ACKs).
+ * After peel: dest == self delivers inner locally (TUN frames, LXMF, or loop-probe ACKs).
  * hopsFromExit <= 1 is the exit mix and forwards the inner plaintext (TUN/LXMF),
  * never a re-encoded Sphinx packet. Relays (hopsFromExit > 1) forward the remaining onion.
+ *
+ * Exit-mix delivery is a 208-byte inner, not a 448-byte onion. [handle] demuxes
+ * non-[SphinxLayer.WIRE_LEN] buffers as forwarded inner before [SphinxLayer.decode].
  *
  * Peel DH uses [NaclBridge.curve25519DH] inside [SphinxLayer] when libsodium is loaded.
  */
@@ -81,6 +85,10 @@ class InboundPacketHandler(
     }
 
     suspend fun handle(raw: ByteArray) {
+        if (raw.size != SphinxLayer.WIRE_LEN) {
+            deliverInner(raw)
+            return
+        }
         val packet = sphinx.decode(raw) ?: return
         val priv = when (val r = keys.mixX25519Private()) {
             is AppResult.Success -> r.value
@@ -102,14 +110,7 @@ class InboundPacketHandler(
                             val dest = peeled.value.nextDestination
                             val inner = peeled.value.packet.payload
                             if (us != null && dest.constantTimeEquals(us)) {
-                                if (LoopProbeDispatcher.isProbe(inner)) {
-                                    LoopProbeDispatcher.recordAck(loopProbes, inner)
-                                } else if (inner.size >= TUNNEL_FRAME_MAGIC_LEN &&
-                                    inner[0] == TUNNEL_FRAME_MAGIC_0 &&
-                                    inner[1] == TUNNEL_FRAME_MAGIC_1
-                                ) {
-                                    engine?.ingestFromMesh(inner)
-                                }
+                                deliverInner(inner)
                             } else if (peeled.value.hopsFromExit <= 1) {
                                 reticulum.send(dest, inner)
                             } else {
@@ -128,13 +129,59 @@ class InboundPacketHandler(
         }
     }
 
+    /**
+     * Exit-mix forwarded inner (not an onion layer): TUN frame, LXMF envelope,
+     * or loop-probe ACK. Unknown prefixes are dropped at DEBUG.
+     */
+    private suspend fun deliverInner(payload: ByteArray) {
+        if (LoopProbeDispatcher.isProbe(payload)) {
+            LoopProbeDispatcher.recordAck(loopProbes, payload)
+            return
+        }
+        if (payload.size >= TUNNEL_FRAME_MAGIC_LEN &&
+            payload[0] == TUNNEL_FRAME_MAGIC_0 &&
+            payload[1] == TUNNEL_FRAME_MAGIC_1
+        ) {
+            engine?.ingestFromMesh(payload)
+            return
+        }
+        if (payload.isNotEmpty() &&
+            (payload[0] == LxmfSealedEnvelope.VERSION_V1 || payload[0] == LxmfSealedEnvelope.VERSION_V2)
+        ) {
+            when (val decoded = LxmfSealedEnvelope().decode(payload)) {
+                is AppResult.Success -> SecureLog.d(TAG) { "lxmf inner accepted" }
+                is AppResult.Failure -> SecureLog.d(TAG) { "lxmf inner dropped: ${decoded.message}" }
+            }
+            return
+        }
+        SecureLog.d(TAG) { "dropping non-onion inner size=${payload.size}" }
+    }
+
     private fun epochDay(): Long = System.currentTimeMillis() / 86_400_000L
 
-    private companion object {
+    companion object {
         const val TAG = "InboundPacketHandler"
         /** Must match [com.privacymesh.tunnel.MeshTunnelFrame] magic 0xC0DE. */
         const val TUNNEL_FRAME_MAGIC_LEN: Int = 2
         val TUNNEL_FRAME_MAGIC_0: Byte = 0xC0.toByte()
         val TUNNEL_FRAME_MAGIC_1: Byte = 0xDE.toByte()
+
+        /** True for Sphinx wire or a forwarded inner that [handle] can ingest. */
+        fun isOnionOrInner(raw: ByteArray): Boolean {
+            if (raw.size == SphinxLayer.WIRE_LEN) return true
+            if (LoopProbeDispatcher.isProbe(raw)) return true
+            if (raw.size >= TUNNEL_FRAME_MAGIC_LEN &&
+                raw[0] == TUNNEL_FRAME_MAGIC_0 &&
+                raw[1] == TUNNEL_FRAME_MAGIC_1
+            ) {
+                return true
+            }
+            if (raw.isNotEmpty() &&
+                (raw[0] == LxmfSealedEnvelope.VERSION_V1 || raw[0] == LxmfSealedEnvelope.VERSION_V2)
+            ) {
+                return true
+            }
+            return false
+        }
     }
 }

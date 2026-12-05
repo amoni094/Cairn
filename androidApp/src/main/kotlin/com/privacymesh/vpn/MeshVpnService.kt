@@ -72,9 +72,16 @@ class MeshVpnService : VpnService() {
         startInForeground()
         // Auto-approve until a UI dialog exists. Without this collector every
         // MAX_PRIVACY frame stalls approvalTimeoutMs then drops.
+        // TODO: wire a real approval UI when requireRouteApproval=true
         scope.launch {
             pathSelector.routeProposalFlow.collect { proposal ->
-                proposal.approval.complete(true)
+                val requireApproval = preferences.advancedRoutingConfig().requireRouteApproval
+                if (!requireApproval) {
+                    proposal.approval.complete(true)
+                } else {
+                    SecureLog.w(TAG, "requireRouteApproval=true but no UI wired; auto-approving")
+                    proposal.approval.complete(true)
+                }
             }
         }
         egressJob = scope.launch { drainEgress() }
