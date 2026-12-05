@@ -10,11 +10,13 @@ import com.privacymesh.core.routing.RoutingProfile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.launch
 
 /**
  * DataStore-backed [MeshPreferences]. Contribution flags default true for mesh relay.
@@ -28,14 +30,23 @@ class AndroidMeshPreferences @Inject constructor(
     override var cachedProfile: RoutingProfile = RoutingProfile.MAX_PRIVACY
         private set
 
+    private val profileLoaded = CompletableDeferred<Unit>()
+
     init {
-        // One-time blocking read on the Hilt injection thread.
-        runBlocking(Dispatchers.IO) {
-            val prefs = context.meshStore.data.first()
-            cachedProfile = prefs[KEY_PROFILE]?.let {
-                runCatching { RoutingProfile.valueOf(it) }.getOrNull()
-            } ?: RoutingProfile.MAX_PRIVACY
+        CoroutineScope(Dispatchers.IO).launch {
+            try {
+                val prefs = context.meshStore.data.first()
+                cachedProfile = prefs[KEY_PROFILE]?.let {
+                    runCatching { RoutingProfile.valueOf(it) }.getOrNull()
+                } ?: RoutingProfile.MAX_PRIVACY
+            } finally {
+                profileLoaded.complete(Unit)
+            }
         }
+    }
+
+    override suspend fun awaitProfileLoaded() {
+        profileLoaded.await()
     }
 
     override val profileFlow: Flow<RoutingProfile> = context.meshStore.data.map { prefs ->

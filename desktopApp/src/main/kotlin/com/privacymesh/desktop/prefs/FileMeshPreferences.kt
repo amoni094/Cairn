@@ -28,6 +28,10 @@ class FileMeshPreferences(
     override var cachedProfile: RoutingProfile = RoutingProfile.MAX_PRIVACY
         private set
 
+    init {
+        cachedProfile = readProfile(propsFlow.value)
+    }
+
     override val profileFlow: Flow<RoutingProfile> = propsFlow.map { readProfile(it) }
     override val meshRelay: Flow<Boolean> = flag(MeshPreferences.KEY_MESH_RELAY)
     override val torRelay: Flow<Boolean> = flag(MeshPreferences.KEY_TOR_RELAY)

@@ -2,6 +2,7 @@ package com.privacymesh.desktop.bootstrap
 
 import java.net.DatagramPacket
 import java.net.DatagramSocket
+import java.net.Inet6Address
 import java.net.InetAddress
 
 class BootstrapServer(private val port: Int = DEFAULT_PORT) {
@@ -41,6 +42,8 @@ class BootstrapServer(private val port: Int = DEFAULT_PORT) {
     }
 
     private fun register(ip: InetAddress, port: Int, announce: ByteArray) {
+        if (ip is Inet6Address) return
+        if (ip.address.size != 4) return
         if (peers.size >= MAX_PEERS) {
             peers.minByOrNull { it.value.lastSeen }?.key?.let { peers.remove(it) }
         }
@@ -50,10 +53,11 @@ class BootstrapServer(private val port: Int = DEFAULT_PORT) {
     private fun sendPeerList(dest: InetAddress, destPort: Int) {
         val now = System.currentTimeMillis()
         peers.entries.removeIf { now - it.value.lastSeen > TTL_MS }
-        val active = peers.values.take(MAX_RESPONSE_PEERS)
+        val active = peers.values.filter { it.ip.size == 4 }.take(MAX_RESPONSE_PEERS)
         val resp = ByteArray(active.size * 38)
         var offset = 0
         for (entry in active) {
+            if (entry.ip.size != 4) continue
             entry.ip.copyInto(resp, offset); offset += 4
             resp[offset] = ((entry.port ushr 8) and 0xff).toByte(); offset++
             resp[offset] = (entry.port and 0xff).toByte(); offset++

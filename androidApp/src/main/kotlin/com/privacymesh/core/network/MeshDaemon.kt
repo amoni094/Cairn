@@ -99,6 +99,7 @@ class MeshDaemon : Service() {
     }
 
     private suspend fun bootWithBackoff() {
+        preferences.awaitProfileLoaded()
         var delayMs = 1_000L
         while (true) {
             val started = runCatching {

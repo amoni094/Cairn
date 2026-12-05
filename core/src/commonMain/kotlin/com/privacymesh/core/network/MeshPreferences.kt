@@ -19,6 +19,8 @@ interface MeshPreferences {
     val internetRelay: Flow<Boolean>
     val cachedProfile: RoutingProfile
     suspend fun profile(): RoutingProfile
+    /** Wait until [cachedProfile] is hydrated from disk. Sync stores complete immediately. */
+    suspend fun awaitProfileLoaded() {}
     suspend fun setProfile(profile: RoutingProfile)
     suspend fun setFlag(keyName: String, value: Boolean)
 

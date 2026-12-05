@@ -1,5 +1,6 @@
 package com.privacymesh.desktop.bearers
 
+import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.network.bearers.Bearer
 import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.util.SecureLog
@@ -136,6 +137,7 @@ class TcpBearerManager(
                 ms.receive(packet)
                 val peerIp = packet.address.hostAddress
                 if (peerIp != null && peerIp != "127.0.0.1") peers[peerIp] = port
+                if (packet.length == SphinxLayer.WIRE_LEN) continue
                 if (packet.length > 0) {
                     inbound?.invoke(packet.data.copyOf(packet.length))
                 }

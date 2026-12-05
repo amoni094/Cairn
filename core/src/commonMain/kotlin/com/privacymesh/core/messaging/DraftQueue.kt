@@ -55,15 +55,16 @@ class DraftQueue @Inject constructor(
 
     /**
      * Re-attempt every STATUS_QUEUED row. Invoked after bearers come up.
+     * Snapshot under lock, then send outside so [PathSelector.select] cannot pin the mutex.
      */
     suspend fun flushQueued() = withContext(Dispatchers.IO) {
-        mutex.withLock {
+        val queued = mutex.withLock {
             messages.deleteOlderThan(System.currentTimeMillis() - TTL_MS)
-            val queued = messages.listQueued()
-            for (row in queued) {
-                val conversation = conversations.get(row.conversationId) ?: continue
-                trySend(row.id, row.routingProfile, row.content, conversation.peerMeshId)
-            }
+            messages.listQueued()
+        }
+        for (row in queued) {
+            val conversation = conversations.get(row.conversationId) ?: continue
+            trySend(row.id, row.routingProfile, row.content, conversation.peerMeshId)
         }
     }
 
@@ -72,7 +73,7 @@ class DraftQueue @Inject constructor(
      * Returns the message row id on success.
      */
     suspend fun enqueue(draft: Draft): AppResult<Long> = withContext(Dispatchers.IO) {
-        mutex.withLock {
+        val pending = mutex.withLock {
             if (messages.countQueued() >= MAX_QUEUED) {
                 messages.deleteOldestQueued()
             }
@@ -93,8 +94,9 @@ class DraftQueue @Inject constructor(
                             val wire = envelope.encode(sealed.value)
                             val id = messages.insertOutbound(draft.conversationId, wire, meshId, profile)
                             conversations.touch(draft.conversationId, draft.profileOverride)
-                            trySend(id, profile, wire, conversation.peerMeshId)
-                            AppResult.Success(id)
+                            AppResult.Success(
+                                PendingSend(id, profile, wire, conversation.peerMeshId.copyOf()),
+                            )
                         }
                     }
                 } finally {
@@ -102,6 +104,14 @@ class DraftQueue @Inject constructor(
                 }
             } finally {
                 meshId.fill(0)
+            }
+        }
+        when (pending) {
+            is AppResult.Failure -> pending
+            is AppResult.Success -> {
+                val send = pending.value
+                trySend(send.id, send.profile, send.wire, send.destinationMeshId)
+                AppResult.Success(send.id)
             }
         }
     }
@@ -138,51 +148,57 @@ class DraftQueue @Inject constructor(
                 inviteLineage = idHex,
             )
         }
-        when (
-            val path = pathSelector.select(
-                profile = RoutingProfile.MAX_PRIVACY,
-                candidates = candidates,
-                destinationMeshId = destinationMeshId,
-                messageId = id,
-            )
-        ) {
-            is AppResult.Failure -> {
-                messages.mark(id, MessageRepository.STATUS_QUEUED)
-                return
-            }
-            is AppResult.Success -> {
-                val mapped = path.value.hops.map { hop ->
-                    SphinxLayer.MixHop(
-                        publicKey = hop.peer.mixPublicKey,
-                        destinationHash = hop.peer.meshId.copyOf(SphinxLayer.DEST_LEN),
-                        delayBucket = 0,
-                    )
-                }
-                val hops = when {
-                    mapped.size > SphinxLayer.HOPS -> mapped.take(SphinxLayer.HOPS)
-                    mapped.size < SphinxLayer.HOPS -> {
-                        SecureLog.w(TAG, "insufficient_hops: ${mapped.size} < ${SphinxLayer.HOPS}")
-                        messages.mark(id, MessageRepository.STATUS_FAILED)
-                        return
+        val path = pathSelector.select(
+            profile = RoutingProfile.MAX_PRIVACY,
+            candidates = candidates,
+            destinationMeshId = destinationMeshId,
+            messageId = id,
+        )
+        mutex.withLock {
+            if (messages.listQueued().none { it.id == id }) return@withLock
+            when (path) {
+                is AppResult.Failure -> return@withLock
+                is AppResult.Success -> {
+                    val mapped = path.value.hops.map { hop ->
+                        SphinxLayer.MixHop(
+                            publicKey = hop.peer.mixPublicKey,
+                            destinationHash = hop.peer.meshId.copyOf(SphinxLayer.DEST_LEN),
+                            delayBucket = 0,
+                        )
                     }
-                    else -> mapped
-                }
-                when (val pkt = sphinx.wrap(hops, wire)) {
-                    is AppResult.Success -> {
-                        val sendResult = reticulum.send(hops.first().destinationHash, sphinx.encode(pkt.value))
-                        val status = if (sendResult is AppResult.Success) {
-                            MessageRepository.STATUS_SENT
-                        } else {
-                            SecureLog.w(TAG, "reticulum.send failed on MAX_PRIVACY path: ${(sendResult as? AppResult.Failure)?.message}")
-                            MessageRepository.STATUS_QUEUED
+                    val hops = when {
+                        mapped.size > SphinxLayer.HOPS -> mapped.take(SphinxLayer.HOPS)
+                        mapped.size < SphinxLayer.HOPS -> {
+                            SecureLog.w(TAG, "insufficient_hops: ${mapped.size} < ${SphinxLayer.HOPS}")
+                            messages.mark(id, MessageRepository.STATUS_FAILED)
+                            return@withLock
                         }
-                        messages.mark(id, status)
+                        else -> mapped
                     }
-                    is AppResult.Failure -> messages.mark(id, MessageRepository.STATUS_QUEUED)
+                    when (val pkt = sphinx.wrap(hops, wire)) {
+                        is AppResult.Success -> {
+                            val sendResult = reticulum.send(hops.first().destinationHash, sphinx.encode(pkt.value))
+                            val status = if (sendResult is AppResult.Success) {
+                                MessageRepository.STATUS_SENT
+                            } else {
+                                SecureLog.w(TAG, "reticulum.send failed on MAX_PRIVACY path: ${(sendResult as? AppResult.Failure)?.message}")
+                                MessageRepository.STATUS_QUEUED
+                            }
+                            messages.mark(id, status)
+                        }
+                        is AppResult.Failure -> messages.mark(id, MessageRepository.STATUS_QUEUED)
+                    }
                 }
             }
         }
     }
+
+    private data class PendingSend(
+        val id: Long,
+        val profile: RoutingProfile,
+        val wire: ByteArray,
+        val destinationMeshId: ByteArray,
+    )
 
     companion object {
         const val TAG = "DraftQueue"

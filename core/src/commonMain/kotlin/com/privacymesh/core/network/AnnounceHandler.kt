@@ -41,9 +41,20 @@ class AnnounceHandler @Inject constructor(
     suspend fun onAnnounce(raw: ByteArray, bearer: BearerType) = withContext(Dispatchers.Default) {
         val key = raw.take(16).joinToString("") { "%02x".format(it) }
         val now = System.currentTimeMillis()
-        val window = 60_000L
+        if (lastSeen.size > 1024) {
+            val cutoff = now - 2 * WINDOW_MS
+            lastSeen.entries.removeIf { it.value < cutoff }
+            counts.keys.retainAll(lastSeen.keys)
+        }
+        if (lastSeen.size >= MAX_RATE_KEYS && !lastSeen.containsKey(key)) {
+            val oldest = lastSeen.entries.minByOrNull { it.value }?.key
+            if (oldest != null) {
+                lastSeen.remove(oldest)
+                counts.remove(oldest)
+            }
+        }
         val last = lastSeen[key] ?: 0L
-        val count = if (now - last > window) {
+        val count = if (now - last > WINDOW_MS) {
             lastSeen[key] = now
             1
         } else {
@@ -64,9 +75,16 @@ class AnnounceHandler @Inject constructor(
             ),
         )
         conversationDao.byPeer(parsed.meshId)?.let { existing ->
-            conversationDao.update(existing.copy(peerX25519PublicKey = parsed.mixPublicKey.copyOf()))
+            val existingKey = existing.peerX25519PublicKey
+            if (existingKey == null) {
+                conversationDao.update(existing.copy(peerX25519PublicKey = parsed.mixPublicKey.copyOf()))
+            } else if (!existingKey.contentEquals(parsed.mixPublicKey)) {
+                val meshHex = parsed.meshId.joinToString("") { "%02x".format(it) }
+                SecureLog.w(TAG, "meshId key mismatch: ignoring announce pubkey change for $meshHex")
+                // Do NOT update -- possible MITM or legitimate rotation not yet supported
+            }
         }
-        SecureLog.d("AnnounceHandler") {
+        SecureLog.d(TAG) {
             "announce bearer=${bearer.name} mix=${parsed.isMixCapable} " +
                 "internet=${parsed.isInternetCapable} jurisdiction=${parsed.jurisdiction}"
         }
@@ -119,6 +137,9 @@ class AnnounceHandler @Inject constructor(
     }
 
     private companion object {
+        const val TAG = "AnnounceHandler"
+        const val WINDOW_MS = 60_000L
+        const val MAX_RATE_KEYS = 4096
         const val MESH_ID_LEN = 16
         const val MIX_PK_LEN = 32
         const val FLAGS_OFFSET = MESH_ID_LEN + MIX_PK_LEN  // 48
