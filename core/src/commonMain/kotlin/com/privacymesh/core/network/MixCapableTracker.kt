@@ -30,7 +30,7 @@ class MixCapableTracker @Inject constructor() {
             val existing = peers[k]
             val now = peer.lastSeenMs
             val stored = peer.copy(
-                isRfBearer = peer.isRfBearer || peer.interfaceIsRf,
+                isRfBearer = isRf(peer),
                 firstSeenMs = existing?.firstSeenMs?.takeIf { it > 0L } ?: now,
                 seenCount = (existing?.seenCount ?: 0) + 1,
             )
@@ -72,11 +72,12 @@ class MixCapableTracker @Inject constructor() {
         const val MIN_UPTIME_MS = 10 * 60 * 1000L
         const val MIN_SIGHTINGS = 2
 
+        fun isRf(peer: MixCapablePeer): Boolean = peer.isRfBearer || peer.interfaceIsRf
+
         fun mixEligible(peer: MixCapablePeer, now: Long = System.currentTimeMillis()): Boolean {
-            val rf = peer.isRfBearer || peer.interfaceIsRf
             return peer.isMixCapable &&
                 peer.signatureValid &&
-                rf &&
+                isRf(peer) &&
                 peer.seenCount >= MIN_SIGHTINGS &&
                 now - peer.firstSeenMs >= MIN_UPTIME_MS
         }

@@ -21,7 +21,13 @@ data class LoopProbeResult(
 class LoopProbeTracker @Inject constructor() {
     private val samples = ConcurrentHashMap<String, ArrayDeque<LoopProbeResult>>()
 
+    /** True after at least one [record] call. Starts false — PathSelector must not hard-reject on empty stats. */
+    @Volatile
+    var hasSamples: Boolean = false
+        private set
+
     fun record(result: LoopProbeResult) {
+        hasSamples = true
         val key = hex(result.peerId)
         val deque = samples.getOrPut(key) { ArrayDeque() }
         synchronized(deque) {

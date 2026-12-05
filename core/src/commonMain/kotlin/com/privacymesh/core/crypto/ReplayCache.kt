@@ -82,14 +82,6 @@ class ReplayCache @Inject constructor(
         }
     }
 
-    /**
-     * Intentionally a no-op. Time-based tag deletion re-opens deterministic
-     * HKDF replay tags after TTL. Tags persist until [wipeOnKeyRotation].
-     */
-    suspend fun dropEpochsBefore(epoch: Long) = withContext(Dispatchers.IO) {
-        // Epoch metadata is unused for membership; do not delete tags.
-    }
-
     private suspend fun record(tag: ByteArray, epoch: Long) {
         if (tagCount >= MAX_REPLAY_TAGS) {
             saturated = true

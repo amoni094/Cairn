@@ -12,7 +12,6 @@ import com.privacymesh.core.messaging.MessageRepository
 import com.privacymesh.core.network.AnnounceHandler
 import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.InboundPacketHandler
-import com.privacymesh.core.network.MeshLocalDelivery
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.network.ReticulumBridge
@@ -30,7 +29,6 @@ import com.privacymesh.desktop.daemon.DesktopDaemon
 import com.privacymesh.desktop.prefs.FileMeshPreferences
 import com.privacymesh.desktop.tun.DesktopTunnelConfig
 import com.privacymesh.desktop.tun.DesktopTunnelManager
-import com.privacymesh.tunnel.MeshTunnelEngine
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -73,9 +71,7 @@ object DesktopModule {
         single { TcpBearerManager() }
         single { TorBearerManager() }
         single { BearerManager(listOf(get<TcpBearerManager>(), get<TorBearerManager>())) }
-        single { InboundPacketHandler(get(), get(), get(), get(), MeshLocalDelivery { raw ->
-            org.koin.core.context.GlobalContext.get().get<MeshTunnelEngine>().ingestFromMesh(raw)
-        }) }
+        single { InboundPacketHandler(get(), get(), get(), get()) }
         single<BootstrapClient?> { null } // disabled by default; set serverHost to enable
         single { DesktopDaemon(get(), get(), get(), get(), get(), get(), get(), get()) }
         single {
@@ -84,14 +80,6 @@ object DesktopModule {
                 daemon = get(),
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
                 preferences = get(),
-            )
-        }
-        single {
-            MeshTunnelEngine(
-                scope = get<DesktopTunnelManager>().scope,
-                profile = get<MeshPreferences>().cachedProfile,
-                bearerManager = get(),
-                pathSelector = get(),
             )
         }
     }

@@ -25,13 +25,15 @@ import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlin.random.Random
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
+import kotlin.random.Random
 
 /**
  * Mesh foreground service. Prefers [connectedDevice]; falls back to dataSync
@@ -84,15 +86,14 @@ class MeshDaemon : Service() {
     }
 
     override fun onDestroy() {
-        val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
-        cleanup.launch(NonCancellable) {
-            try {
-                runCatching { bearers.stopAll() }
-                reticulum.shutdown()
-                database.wipeWal()
-                keyManager.wipeSessionKeys()
-            } finally {
-                cleanup.coroutineContext[Job]?.cancel()
+        runBlocking {
+            withTimeoutOrNull(WIPE_TIMEOUT_MS) {
+                withContext(NonCancellable + Dispatchers.IO) {
+                    runCatching { bearers.stopAll() }
+                    reticulum.shutdown()
+                    database.wipeWal()
+                    keyManager.wipeSessionKeys()
+                }
             }
         }
         scope.cancel()
@@ -230,6 +231,7 @@ class MeshDaemon : Service() {
         private const val CHANNEL_ID = "mesh_daemon"
         private const val NOTIF_ID = 7
         private const val MIX_ROTATE_MS = 4L * 3600_000L
+        private const val WIPE_TIMEOUT_MS = 2_000L
 
         fun start(context: Context) {
             val intent = Intent(context, MeshDaemon::class.java)

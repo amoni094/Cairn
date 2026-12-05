@@ -51,6 +51,8 @@ class PathSelector @Inject constructor(
         val geographicRegion: String,
         val rfNeighbourhood: String?,
         val inviteLineage: String?,
+        /** False when [LoopProbeTracker] has never recorded a sample; skip loop/RTT hard-rejects. */
+        val loopMetricsSampled: Boolean = true,
     )
 
     data class SelectedPath(
@@ -278,9 +280,11 @@ class PathSelector @Inject constructor(
         if (knownNeighbourhoods.toSet().size != knownNeighbourhoods.size) return true
         val knownLineages = hops.mapNotNull { it.inviteLineage?.takeIf { n -> n.isNotBlank() } }
         if (knownLineages.toSet().size != knownLineages.size) return true
-        if (hops.any { it.loopFailRate > LOOP_FAIL_MAX }) return true
-        val rtt = hops.sumOf { it.estimatedRttMs }
-        if (rtt > rttBudgetMs) return true
+        if (hops.any { it.loopMetricsSampled }) {
+            if (hops.any { it.loopFailRate > LOOP_FAIL_MAX }) return true
+            val rtt = hops.sumOf { it.estimatedRttMs }
+            if (rtt > rttBudgetMs) return true
+        }
         // AU hard-reject on ALL hops, not just the exit. Immutable vs user config.
         if (hops.any { isAu(it.peer.jurisdiction) || isAu(it.geographicRegion) }) return true
         if (hops.any { !it.peer.isMixCapable }) return true

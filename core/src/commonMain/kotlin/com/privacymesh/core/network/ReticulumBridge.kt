@@ -29,9 +29,8 @@ class ReticulumBridge(
 
     private var native: RnsNative? = null
 
-    private val rateLock = Any()
-    @Volatile private var windowStartMs = 0L
-    private var windowCount = 0
+    private val sendRate = RateWindow()
+    private val inboundRate = RateWindow()
 
     /** Inbound sphinx frames (librns callback or bearer demux). Silent no-op if unset. */
     @Volatile var onPacketReceived: ((ByteArray) -> Unit)? = null
@@ -40,12 +39,12 @@ class ReticulumBridge(
     @Volatile var onAnnounceReceived: ((ByteArray) -> Unit)? = null
 
     fun dispatchPacket(raw: ByteArray) {
-        if (!admit()) return
+        if (!admitInbound()) return
         onPacketReceived?.invoke(raw)
     }
 
     fun dispatchAnnounce(raw: ByteArray) {
-        if (!admit()) return
+        if (!admitInbound()) return
         onAnnounceReceived?.invoke(raw)
     }
 
@@ -71,7 +70,7 @@ class ReticulumBridge(
     }
 
     fun send(dest: ByteArray, payload: ByteArray): AppResult<Unit> {
-        if (!admit()) return AppResult.Failure("rate limited")
+        if (!admitSend()) return AppResult.Failure("rate limited")
         if (dest.size > DEST_MAX || payload.size > PAYLOAD_MAX) {
             return AppResult.Failure("JNA length exceeds MTU")
         }
@@ -91,15 +90,25 @@ class ReticulumBridge(
         native = null
     }
 
-    private fun admit(): Boolean {
-        val now = System.currentTimeMillis()
-        synchronized(rateLock) {
-            if (now - windowStartMs >= RATE_WINDOW_MS) {
-                windowStartMs = now
-                windowCount = 0
+    private fun admitSend(): Boolean = sendRate.admit()
+
+    private fun admitInbound(): Boolean = inboundRate.admit()
+
+    private class RateWindow {
+        private val lock = Any()
+        private var windowStartMs = 0L
+        private var windowCount = 0
+
+        fun admit(): Boolean {
+            val now = System.currentTimeMillis()
+            synchronized(lock) {
+                if (now - windowStartMs >= RATE_WINDOW_MS) {
+                    windowStartMs = now
+                    windowCount = 0
+                }
+                windowCount += 1
+                return windowCount <= RATE_MAX
             }
-            windowCount += 1
-            return windowCount <= RATE_MAX
         }
     }
 

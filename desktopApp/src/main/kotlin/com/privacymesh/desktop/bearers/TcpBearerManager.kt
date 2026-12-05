@@ -90,8 +90,9 @@ class TcpBearerManager(
 
     override suspend fun send(destination: ByteArray, payload: ByteArray): Boolean =
         withContext(Dispatchers.IO) {
-            val targets = mutableListOf("127.0.0.1")
-            targets.addAll(peers.keys)
+            // Bind is loopback-only; do not send to multicast-discovered LAN IPs
+            // until 0.0.0.0 bind is an explicit consented mode.
+            val targets = listOf("127.0.0.1")
             var anySucceeded = false
             for (target in targets) {
                 try {

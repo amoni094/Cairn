@@ -34,8 +34,10 @@ class InboundPacketHandler(
     private val replay: ReplayCache,
     private val keys: KeyManager,
     private val reticulum: ReticulumBridge,
-    private var engine: MeshLocalDelivery? = null,
+    initialEngine: MeshLocalDelivery? = null,
 ) {
+    @Volatile
+    private var engine: MeshLocalDelivery? = initialEngine
     @Inject constructor(
         sphinx: SphinxLayer,
         replay: ReplayCache,

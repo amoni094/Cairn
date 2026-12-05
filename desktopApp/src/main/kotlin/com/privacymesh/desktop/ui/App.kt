@@ -12,20 +12,25 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.Window
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.SphinxLayer
-import com.privacymesh.core.network.BearerManager
+import com.privacymesh.core.messaging.SphinxEgress
+import com.privacymesh.core.network.InboundPacketHandler
+import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.routing.PathSelector
 import com.privacymesh.core.routing.LoopProbeTracker
 import com.privacymesh.core.routing.RouteProposal
 import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
-import com.privacymesh.core.util.SecureLog
-import com.privacymesh.core.util.wipe
 import com.privacymesh.desktop.daemon.DesktopDaemon
 import com.privacymesh.desktop.tun.DesktopTunnelManager
 import com.privacymesh.tunnel.MeshTunnelEngine
 import com.privacymesh.tunnel.TunWriter
+import kotlinx.coroutines.NonCancellable
+import kotlinx.coroutines.channels.BufferOverflow
+import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import org.koin.core.context.GlobalContext
 
 /**
@@ -44,21 +49,40 @@ fun App(onClose: () -> Unit) {
     val tracker = remember { koin.get<MixCapableTracker>() }
     val keyManager = remember { koin.get<KeyManager>() }
     val loopProbes = remember { koin.get<LoopProbeTracker>() }
+    val preferences = remember { koin.get<MeshPreferences>() }
+    val inboundHandler = remember { koin.get<InboundPacketHandler>() }
     val scope = rememberCoroutineScope()
+    val egressFrames = remember { Channel<ByteArray>(EGRESS_CAPACITY, BufferOverflow.DROP_OLDEST) }
     var screen by remember { mutableStateOf<DesktopScreen>(DesktopScreen.Tunnel) }
     var pendingProposal by remember { mutableStateOf<RouteProposal?>(null) }
     var tunnelStatus by remember { mutableStateOf(TunnelStatus.STOPPED) }
+    var meshEngine by remember { mutableStateOf<MeshTunnelEngine?>(null) }
 
     LaunchedEffect(Unit) {
-        val meshEngine = koin.get<MeshTunnelEngine>()
-        tunnelManager.onTunPacket = { raw -> meshEngine.ingestFromTun(raw) }
-        meshEngine.tunWriter = TunWriter { pkt -> tunnelManager.writeMeshPacket(pkt) }
-        meshEngine.onFrameReady = { frame ->
-            scope.launch {
-                if (meshEngine.routingProfile == RoutingProfile.MAX_PRIVACY) {
-                    sphinxWrapAndSend(frame, sphinx, tracker, pathSelector, daemon.bearers, keyManager, loopProbes)
+        val engine = MeshTunnelEngine(
+            scope = tunnelManager.scope,
+            profile = preferences.profile(),
+            bearerManager = daemon.bearers,
+            pathSelector = pathSelector,
+        )
+        meshEngine = engine
+        inboundHandler.bindEngine { frame -> engine.ingestFromMesh(frame) }
+        tunnelManager.onTunPacket = { raw -> engine.ingestFromTun(raw) }
+        engine.tunWriter = TunWriter { pkt -> tunnelManager.writeMeshPacket(pkt) }
+        engine.onFrameReady = { frame -> egressFrames.trySend(frame) }
+        launch {
+            for (frame in egressFrames) {
+                if (engine.routingProfile == RoutingProfile.MAX_PRIVACY) {
+                    SphinxEgress.wrapAndSend(
+                        frame = frame,
+                        sphinx = sphinx,
+                        tracker = tracker,
+                        pathSelector = pathSelector,
+                        bearers = daemon.bearers,
+                        keyManager = keyManager,
+                        loopProbes = loopProbes,
+                    )
                 } else {
-                    // BALANCED / INTERNET_DOWN_RELAY: best-effort direct send, no Sphinx
                     daemon.bearers.sendOnAll(ByteArray(SphinxLayer.DEST_LEN), frame)
                 }
             }
@@ -75,15 +99,24 @@ fun App(onClose: () -> Unit) {
     DisposableEffect(Unit) {
         onDispose {
             tunnelManager.onTunPacket = null
-            koin.get<MeshTunnelEngine>().tunWriter = null
-            koin.get<MeshTunnelEngine>().onFrameReady = null
-            scope.launch { tunnelManager.stop() }
+            inboundHandler.unbindEngine()
+            meshEngine?.tunWriter = null
+            meshEngine?.onFrameReady = null
+            runBlocking {
+                withContext(NonCancellable) {
+                    tunnelManager.stop()
+                }
+            }
         }
     }
 
     Window(
         onCloseRequest = {
-            scope.launch { tunnelManager.stop() }
+            runBlocking {
+                withContext(NonCancellable) {
+                    tunnelManager.stop()
+                }
+            }
             onClose()
         },
         title = "PrivacyMesh",
@@ -135,81 +168,4 @@ fun App(onClose: () -> Unit) {
     }
 }
 
-private const val TAG = "DesktopApp"
-
-private suspend fun sphinxWrapAndSend(
-    frame: ByteArray,
-    sphinx: SphinxLayer,
-    tracker: MixCapableTracker,
-    pathSelector: PathSelector,
-    bearers: BearerManager,
-    keyManager: KeyManager,
-    loopProbes: LoopProbeTracker,
-) {
-    val peers = tracker.mixSet()
-    if (peers.isEmpty()) {
-        SecureLog.w(TAG, "MAX_PRIVACY: no mix peers; dropping frame")
-        return
-    }
-    val candidates = peers.map { peer ->
-        PathSelector.CandidateHop(
-            peer = peer,
-            inboundBearer = peer.inboundBearer,
-            estimatedRttMs = loopProbes.rttP99Ms(peer.meshId),
-            loopFailRate = loopProbes.failRate(peer.meshId),
-            geographicRegion = peer.jurisdiction ?: "UN",
-            rfNeighbourhood = peer.rfNeighbourhood,
-            inviteLineage = peer.inviteLineage,
-        )
-    }
-    val path = pathSelector.select(
-        profile = RoutingProfile.MAX_PRIVACY,
-        candidates = candidates,
-    )
-    if (path is AppResult.Failure) {
-        SecureLog.w(TAG, "MAX_PRIVACY: path selection failed; dropping frame: ${path.message}")
-        return
-    }
-    val selectedHops = (path as AppResult.Success).value.hops
-    val mapped = selectedHops.map { hop ->
-        SphinxLayer.MixHop(
-            publicKey = hop.peer.mixPublicKey,
-            destinationHash = hop.peer.meshId.copyOf(SphinxLayer.DEST_LEN),
-            delayBucket = RoutingProfile.MAX_PRIVACY.sampleDelayBucket(),
-        )
-    }
-    val hops = when {
-        mapped.size > SphinxLayer.HOPS -> mapped.take(SphinxLayer.HOPS)
-        mapped.size < SphinxLayer.HOPS -> {
-            SecureLog.w(TAG, "MAX_PRIVACY: insufficient hops ${mapped.size}; dropping frame")
-            return
-        }
-        else -> mapped
-    }
-    val ourMeshId = keyManager.meshId().getOrNull() ?: run {
-        SecureLog.w(TAG, "MAX_PRIVACY: meshId unavailable; dropping frame")
-        return
-    }
-    try {
-        val firstHopDest = hops.first().destinationHash
-        val routedHops = hops.mapIndexed { i, hop ->
-            val dest = if (i < hops.size - 1) hops[i + 1].destinationHash else ourMeshId
-            hop.copy(destinationHash = dest.copyOf(SphinxLayer.DEST_LEN))
-        }
-        val slices = listOf(frame)
-        for (slice in slices) {
-            when (val pkt = sphinx.wrap(routedHops, slice)) {
-                is AppResult.Success -> {
-                    val wire = sphinx.encode(pkt.value)
-                    bearers.send(firstHopDest, wire)
-                }
-                is AppResult.Failure -> {
-                    SecureLog.w(TAG, "MAX_PRIVACY: sphinx.wrap failed; dropping slice: ${pkt.message}")
-                    return
-                }
-            }
-        }
-    } finally {
-        ourMeshId.wipe()
-    }
-}
+private const val EGRESS_CAPACITY = 64

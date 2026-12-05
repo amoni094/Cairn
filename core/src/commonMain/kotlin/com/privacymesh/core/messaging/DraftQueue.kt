@@ -141,6 +141,7 @@ class DraftQueue @Inject constructor(
                 geographicRegion = peer.jurisdiction ?: UNKNOWN_REGION,
                 rfNeighbourhood = peer.rfNeighbourhood,
                 inviteLineage = peer.inviteLineage,
+                loopMetricsSampled = loopProbes.hasSamples,
             )
         }
         val path = pathSelector.select(
@@ -149,17 +150,18 @@ class DraftQueue @Inject constructor(
             destinationMeshId = destinationMeshId,
             messageId = id,
         )
-        mutex.withLock {
-            if (messages.listQueued().none { it.id == id }) return@withLock
+        data class Prepared(val routedHops: List<SphinxLayer.MixHop>, val firstHopDest: ByteArray)
+        val prepared = mutex.withLock {
+            if (messages.listQueued().none { it.id == id }) return@withLock null
             when (path) {
-                is AppResult.Failure -> return@withLock
+                is AppResult.Failure -> null
                 is AppResult.Success -> {
                     val selectedHops = when {
                         path.value.hops.size > SphinxLayer.HOPS -> path.value.hops.take(SphinxLayer.HOPS)
                         path.value.hops.size < SphinxLayer.HOPS -> {
                             SecureLog.w(TAG, "insufficient_hops: ${path.value.hops.size} < ${SphinxLayer.HOPS}")
                             messages.mark(id, MessageRepository.STATUS_FAILED)
-                            return@withLock
+                            return@withLock null
                         }
                         else -> path.value.hops
                     }
@@ -175,21 +177,22 @@ class DraftQueue @Inject constructor(
                             delayBucket = RoutingProfile.MAX_PRIVACY.sampleDelayBucket(),
                         )
                     }
-                    when (val pkt = sphinx.wrap(routedHops, wire)) {
-                        is AppResult.Success -> {
-                            val sendResult = reticulum.send(firstHopDest, sphinx.encode(pkt.value))
-                            val status = if (sendResult is AppResult.Success) {
-                                MessageRepository.STATUS_SENT
-                            } else {
-                                SecureLog.w(TAG, "reticulum.send failed on MAX_PRIVACY path: ${(sendResult as? AppResult.Failure)?.message}")
-                                MessageRepository.STATUS_QUEUED
-                            }
-                            messages.mark(id, status)
-                        }
-                        is AppResult.Failure -> messages.mark(id, MessageRepository.STATUS_QUEUED)
-                    }
+                    Prepared(routedHops, firstHopDest)
                 }
             }
+        } ?: return
+        when (val pkt = sphinx.wrap(prepared.routedHops, wire)) {
+            is AppResult.Success -> {
+                val sendResult = reticulum.send(prepared.firstHopDest, sphinx.encode(pkt.value))
+                val status = if (sendResult is AppResult.Success) {
+                    MessageRepository.STATUS_SENT
+                } else {
+                    SecureLog.w(TAG, "reticulum.send failed on MAX_PRIVACY path: ${(sendResult as? AppResult.Failure)?.message}")
+                    MessageRepository.STATUS_QUEUED
+                }
+                mutex.withLock { messages.mark(id, status) }
+            }
+            is AppResult.Failure -> mutex.withLock { messages.mark(id, MessageRepository.STATUS_QUEUED) }
         }
     }
 
@@ -204,7 +207,6 @@ class DraftQueue @Inject constructor(
         const val TAG = "DraftQueue"
         const val MAX_QUEUED = 500
         const val TTL_MS = 7L * 24 * 3600 * 1000
-        const val DEFAULT_ESTIMATED_RTT_MS = 50L
         const val UNKNOWN_REGION = "UN"
 
         /**

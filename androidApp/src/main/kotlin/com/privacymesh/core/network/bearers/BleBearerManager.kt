@@ -120,26 +120,3 @@ class BleBearerManager @Inject constructor(
         const val TAG = "BleBearer"
     }
 }
-
-/**
- * RF stubs that only flip [Bearer.isUp]. Real radio code replaces this
- * delegation; keep start/stop side-effect free besides the log + flag.
- */
-internal class StubUpBearer(
-    override val type: BearerType,
-    private val tag: String,
-    private val startLog: String,
-    private val upOnStart: Boolean = true,
-) : Bearer {
-    private val _isUp = MutableStateFlow(false)
-    override val isUp: StateFlow<Boolean> = _isUp.asStateFlow()
-
-    override suspend fun start() {
-        SecureLog.d(tag) { startLog }
-        _isUp.value = upOnStart
-    }
-
-    override suspend fun stop() {
-        _isUp.value = false
-    }
-}

@@ -21,6 +21,8 @@ class WifiLanBearerManager @Inject constructor(
     @ApplicationContext private val context: Context,
 ) : Bearer {
     override val type: BearerType = BearerType.WIFI_LAN
+    /** NSD discovery only; data plane is TCP. Do not treat isUp as a transmit path. */
+    override val canSend: Boolean = false
 
     private val _isUp = MutableStateFlow(false)
     override val isUp: StateFlow<Boolean> = _isUp.asStateFlow()
