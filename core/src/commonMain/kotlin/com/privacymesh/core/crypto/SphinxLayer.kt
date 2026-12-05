@@ -14,8 +14,10 @@ import java.security.SecureRandom
  * bitflip the payload undetected. Nonce is KDF(s_i, "sphinx-v2-nonce"), never a sender
  * counter. Alpha is rejected if it is a Curve25519 low-order point.
  *
- * Wire length is unchanged ([WIRE_LEN]). Payload layout is
- * [INNER_LEN] ciphertext || [PAYLOAD_TAG_LEN] HMAC. No v1 interop.
+ * Wire length is unchanged ([WIRE_LEN]=448). Payload layout is
+ * [INNER_LEN] ciphertext || [PAYLOAD_TAG_LEN] HMAC. Each hop record in
+ * beta carries the next hop's payload tag so relays verify EtM; there is
+ * no zero-tag skip. No v1 interop.
  */
 @Singleton
 class SphinxLayer @Inject constructor(
@@ -53,6 +55,11 @@ class SphinxLayer @Inject constructor(
         val replayTag: ByteArray,
         /** Remaining Sphinx hops including this one; 1 means this node is the exit mix. */
         val hopsFromExit: Int,
+        /**
+         * Payload EtM tag the next hop must verify. Also written at
+         * [INNER_LEN] of [packet].payload so encode() forwards it.
+         */
+        val nextPayloadTag: ByteArray,
     )
 
     /** Build a 3-hop Sphinx packet around [innerPayload]. */
@@ -144,23 +151,37 @@ class SphinxLayer @Inject constructor(
                 .copyOf(PAYLOAD_TAG_LEN)
             destMac.copyInto(payload, DEST_COVERED_LEN)
             destCovered.fill(0)
-            destMac.fill(0)
             var payloadCt = ByteArray(PAYLOAD_LEN)
             payload.copyInto(payloadCt)
-            for (i in HOPS - 1 downTo 0) {
-                val inner = ChaCha20.xor(keys[i].payload, keys[i].nonce, payloadCt.copyOf(INNER_LEN))
-                inner.copyInto(payloadCt)
-                inner.fill(0)
-                val hopTag = HkdfSha256.hmacSha256(keys[i].payloadMac, payloadCt.copyOf(INNER_LEN))
-                    .copyOf(PAYLOAD_TAG_LEN)
-                hopTag.copyInto(payloadCt, INNER_LEN)
-                hopTag.fill(0)
-                val block = routingBlock(hops[i], gamma, hopsFromExit = HOPS - i)
-                val shifted = ByteArray(BETA_LEN)
-                block.copyInto(shifted, 0, 0, BLOCK_LEN)
-                beta.copyInto(shifted, BLOCK_LEN, 0, BETA_LEN - BLOCK_LEN)
-                beta = ChaCha20.xor(keys[i].enc, keys[i].nonce, shifted)
-                gamma = hmacGamma(keys[i].mac, alphas[i], beta)
+            // Each hop i's beta carries payloadTag[i+1] (or dest-MAC at the exit)
+            // so processHop can attach it after peel. Without this, only hop 0
+            // has a non-zero payload tag on the wire and relays skip EtM.
+            var nextPayloadTag = destMac.copyOf()
+            destMac.fill(0)
+            try {
+                for (i in HOPS - 1 downTo 0) {
+                    val inner = ChaCha20.xor(keys[i].payload, keys[i].nonce, payloadCt.copyOf(INNER_LEN))
+                    inner.copyInto(payloadCt)
+                    inner.fill(0)
+                    val hopTag = HkdfSha256.hmacSha256(keys[i].payloadMac, payloadCt.copyOf(INNER_LEN))
+                        .copyOf(PAYLOAD_TAG_LEN)
+                    hopTag.copyInto(payloadCt, INNER_LEN)
+                    val block = routingBlock(
+                        hops[i],
+                        gamma,
+                        hopsFromExit = HOPS - i,
+                        nextPayloadTag = nextPayloadTag,
+                    )
+                    hopTag.copyInto(nextPayloadTag)
+                    hopTag.fill(0)
+                    val shifted = ByteArray(BETA_LEN)
+                    block.copyInto(shifted, 0, 0, BLOCK_LEN)
+                    beta.copyInto(shifted, BLOCK_LEN, 0, BETA_LEN - BLOCK_LEN)
+                    beta = ChaCha20.xor(keys[i].enc, keys[i].nonce, shifted)
+                    gamma = hmacGamma(keys[i].mac, alphas[i], beta)
+                }
+            } finally {
+                nextPayloadTag.fill(0)
             }
             return AppResult.Success(
                 SphinxPacket(alpha = alphas[0], beta = beta, gamma = gamma, payload = payloadCt),
@@ -198,6 +219,10 @@ class SphinxLayer @Inject constructor(
             val nextGamma = decryptedBeta.copyOfRange(GAMMA_OFFSET, DELAY_OFFSET)
             val delay = decryptedBeta[DELAY_OFFSET].toInt() and 0xFF
             val hopsFromExit = decryptedBeta[HOPS_FROM_EXIT_OFFSET].toInt() and 0xFF
+            val nextPayloadTag = decryptedBeta.copyOfRange(
+                NEXT_TAG_OFFSET,
+                NEXT_TAG_OFFSET + PAYLOAD_TAG_LEN,
+            )
             // Danezis peel: shift β left by BLOCK_LEN, append PRG suffix from the same enc stream.
             val rest = decryptedBeta.copyOfRange(BLOCK_LEN, BETA_LEN)
             val prg = ChaCha20.xor(keys.enc, keys.nonce, ByteArray(BETA_LEN))
@@ -214,17 +239,13 @@ class SphinxLayer @Inject constructor(
             val innerCt = packet.payload.copyOf(INNER_LEN)
             val receivedTag = packet.payload.copyOfRange(INNER_LEN, PAYLOAD_LEN)
             val expectedTag = HkdfSha256.hmacSha256(keys.payloadMac, innerCt).copyOf(PAYLOAD_TAG_LEN)
-            val zeroTag = ByteArray(PAYLOAD_TAG_LEN)
             try {
-                val tagOk = expectedTag.constantTimeEquals(receivedTag)
-                val tagConsumed = receivedTag.constantTimeEquals(zeroTag)
-                if (!tagOk && !tagConsumed) {
+                if (!expectedTag.constantTimeEquals(receivedTag)) {
                     return AppResult.Failure("Sphinx payload MAC mismatch")
                 }
             } finally {
                 expectedTag.fill(0)
                 receivedTag.fill(0)
-                zeroTag.fill(0)
             }
             val nextInner = ChaCha20.xor(keys.payload, keys.nonce, innerCt)
             innerCt.fill(0)
@@ -248,6 +269,7 @@ class SphinxLayer @Inject constructor(
             }
             val nextPayload = ByteArray(PAYLOAD_LEN)
             nextInner.copyInto(nextPayload)
+            nextPayloadTag.copyInto(nextPayload, INNER_LEN)
             nextInner.fill(0)
             val replayTag = HkdfSha256.derive(ss, LABEL_REPLAY, KEY_LEN)
             return AppResult.Success(
@@ -257,6 +279,7 @@ class SphinxLayer @Inject constructor(
                     packet = SphinxPacket(nextAlpha, nextBeta, nextGamma, nextPayload),
                     replayTag = replayTag,
                     hopsFromExit = hopsFromExit,
+                    nextPayloadTag = nextPayloadTag,
                 ),
             )
         } finally {
@@ -320,12 +343,18 @@ class SphinxLayer @Inject constructor(
         return AppResult.Success(out)
     }
 
-    private fun routingBlock(hop: MixHop, nextGamma: ByteArray, hopsFromExit: Int): ByteArray {
+    private fun routingBlock(
+        hop: MixHop,
+        nextGamma: ByteArray,
+        hopsFromExit: Int,
+        nextPayloadTag: ByteArray,
+    ): ByteArray {
         val block = ByteArray(BLOCK_LEN)
         hop.destinationHash.copyInto(block, 0, 0, DEST_LEN)
         nextGamma.copyInto(block, GAMMA_OFFSET, 0, GAMMA_LEN)
         block[DELAY_OFFSET] = hop.delayBucket.coerceIn(0, 255).toByte()
         block[HOPS_FROM_EXIT_OFFSET] = hopsFromExit.coerceIn(0, 255).toByte()
+        nextPayloadTag.copyInto(block, NEXT_TAG_OFFSET, 0, PAYLOAD_TAG_LEN)
         return block
     }
 
@@ -374,9 +403,11 @@ class SphinxLayer @Inject constructor(
         const val ALPHA_LEN = 32
         const val GAMMA_LEN = 16
         const val DEST_LEN = 16
-        const val BLOCK_LEN = 48
+        /** dest(16) + gamma(16) + delay(1) + hopsFromExit(1) + nextPayloadTag(16). */
+        const val BLOCK_LEN = 50
         const val BETA_LEN = BLOCK_LEN * (HOPS + 1)
-        const val PAYLOAD_LEN = 208
+        /** Shrunk by 8 vs historical 208 so WIRE_LEN stays 448 after BLOCK_LEN +2. */
+        const val PAYLOAD_LEN = 200
         const val PAYLOAD_TAG_LEN = 16
         const val INNER_LEN = PAYLOAD_LEN - PAYLOAD_TAG_LEN
         const val DEST_COVERED_LEN = INNER_LEN - PAYLOAD_TAG_LEN
@@ -393,6 +424,7 @@ class SphinxLayer @Inject constructor(
         private const val GAMMA_OFFSET = DEST_LEN
         private const val DELAY_OFFSET = DEST_LEN + GAMMA_LEN
         private const val HOPS_FROM_EXIT_OFFSET = DELAY_OFFSET + 1
+        private const val NEXT_TAG_OFFSET = HOPS_FROM_EXIT_OFFSET + 1
         private const val ALPHA_OFFSET = 0
         private const val BETA_OFFSET = ALPHA_LEN
         private const val GAMMA_WIRE_OFFSET = ALPHA_LEN + BETA_LEN
