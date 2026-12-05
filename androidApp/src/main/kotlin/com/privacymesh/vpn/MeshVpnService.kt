@@ -44,8 +44,9 @@ import kotlinx.coroutines.withContext
 
 /**
  * System [VpnService] that intercepts device IPv4 traffic and feeds it to
- * [MeshTunnelEngine]. Bearer sockets stay on the physical path; this
- * process is excluded from the tunnel via [Builder.addDisallowedApplication].
+ * [MeshTunnelEngine]. DNS queries to [DNS_ADDRESS] are answered NXDOMAIN
+ * in-process (no leak to the real resolver).
+ * TODO: Wire to mesh-aware resolver when available.
  */
 @AndroidEntryPoint
 class MeshVpnService : VpnService() {
@@ -65,6 +66,7 @@ class MeshVpnService : VpnService() {
     private var tunFd: ParcelFileDescriptor? = null
     private var pumpJob: Job? = null
     private var egressJob: Job? = null
+    @Volatile private var loggedDnsStub = false
 
     override fun onCreate() {
         super.onCreate()
@@ -161,7 +163,6 @@ class MeshVpnService : VpnService() {
             )
             .setSession(SESSION_NAME)
             .setBlocking(false)
-        runCatching { builder.addDisallowedApplication(packageName) }
         return builder.establish()
     }
 
@@ -214,8 +215,20 @@ class MeshVpnService : VpnService() {
                 when {
                     n < 0 -> break
                     n == 0 -> delay(NON_BLOCKING_IDLE_MS)
-                    else -> runCatching { liveEngine.ingestFromTun(buffer.copyOf(n)) }
-                        .onFailure { e -> SecureLog.e(TAG, "ingestFromTun error; dropping packet", e) }
+                    else -> {
+                        val pkt = buffer.copyOf(n)
+                        val dnsReply = DnsNxdomainStub.replyIfQuery(pkt, DNS_IPV4)
+                        if (dnsReply != null) {
+                            if (!loggedDnsStub) {
+                                loggedDnsStub = true
+                                SecureLog.w(TAG, "TODO: Wire to mesh-aware resolver when available")
+                            }
+                            runCatching { liveEngine.tunWriter?.write(dnsReply) }
+                            continue
+                        }
+                        runCatching { liveEngine.ingestFromTun(pkt) }
+                            .onFailure { e -> SecureLog.e(TAG, "ingestFromTun error; dropping packet", e) }
+                    }
                 }
             }
         }
@@ -299,6 +312,7 @@ class MeshVpnService : VpnService() {
         private const val ROUTE_ALL = "0.0.0.0"
         private const val ROUTE_ALL_PREFIX = 0
         private const val DNS_ADDRESS = "10.13.37.1"
+        private val DNS_IPV4 = byteArrayOf(10, 13, 37, 1)
         private const val MTU = 1500
         private const val SESSION_NAME = "PrivacyMesh"
         private const val READ_BUFFER_SIZE = 32767

@@ -68,7 +68,7 @@ object SphinxEgress {
             candidates = candidates,
         )
         if (path is AppResult.Failure) {
-            SecureLog.w(TAG, "MAX_PRIVACY: path selection failed; dropping frame: ${path.message}")
+            SecureLog.w(TAG, "MAX_PRIVACY: path selection failed; dropping frame")
             return
         }
         val selectedHops = (path as AppResult.Success).value.hops
@@ -82,7 +82,7 @@ object SphinxEgress {
         val hops = when {
             mapped.size > SphinxLayer.HOPS -> mapped.take(SphinxLayer.HOPS)
             mapped.size < SphinxLayer.HOPS -> {
-                SecureLog.w(TAG, "MAX_PRIVACY: insufficient hops ${mapped.size}; dropping frame")
+                SecureLog.w(TAG, "MAX_PRIVACY: insufficient hops; dropping frame")
                 return
             }
             else -> mapped
@@ -102,7 +102,7 @@ object SphinxEgress {
                     bearers.send(firstHopDest, wire)
                 }
                 is AppResult.Failure -> {
-                    SecureLog.w(TAG, "MAX_PRIVACY: sphinx.wrap failed; dropping frame: ${pkt.message}")
+                    SecureLog.w(TAG, "MAX_PRIVACY: sphinx.wrap failed; dropping frame")
                 }
             }
         } finally {

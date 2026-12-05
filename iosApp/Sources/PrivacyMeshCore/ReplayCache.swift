@@ -149,6 +149,16 @@ final class ReplayCache {
             return
         }
         db = handle
+        excludeFromIcloudBackup(dbURL)
+        excludeFromIcloudBackup(URL(fileURLWithPath: dbURL.path + "-wal"))
+        excludeFromIcloudBackup(URL(fileURLWithPath: dbURL.path + "-shm"))
+    }
+
+    private func excludeFromIcloudBackup(_ fileURL: URL) {
+        var url = fileURL
+        var resourceValues = URLResourceValues()
+        resourceValues.isExcludedFromBackup = true
+        try? url.setResourceValues(resourceValues)
     }
 
     private func loadAllFromSqlite() {

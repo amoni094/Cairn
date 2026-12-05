@@ -138,7 +138,7 @@ class DraftQueue @Inject constructor(
     }
 
     private suspend fun sendDirect(
-        profile: RoutingProfile,
+        @Suppress("UNUSED_PARAMETER") profile: RoutingProfile,
         wire: ByteArray,
         destinationMeshId: ByteArray,
     ): String {
@@ -147,7 +147,7 @@ class DraftQueue @Inject constructor(
         return if (sendResult is AppResult.Success) {
             MessageRepository.STATUS_SENT
         } else {
-            SecureLog.w(TAG, "reticulum.send failed on $profile path: ${(sendResult as? AppResult.Failure)?.message}")
+            SecureLog.w(TAG, "reticulum.send failed")
             MessageRepository.STATUS_QUEUED
         }
     }
@@ -177,7 +177,7 @@ class DraftQueue @Inject constructor(
                 val selectedHops = when {
                     path.value.hops.size > SphinxLayer.HOPS -> path.value.hops.take(SphinxLayer.HOPS)
                     path.value.hops.size < SphinxLayer.HOPS -> {
-                        SecureLog.w(TAG, "insufficient_hops: ${path.value.hops.size} < ${SphinxLayer.HOPS}")
+                        SecureLog.w(TAG, "insufficient hops; dropping")
                         return MessageRepository.STATUS_FAILED
                     }
                     else -> path.value.hops
@@ -198,7 +198,7 @@ class DraftQueue @Inject constructor(
                         if (sendResult is AppResult.Success) {
                             MessageRepository.STATUS_SENT
                         } else {
-                            SecureLog.w(TAG, "reticulum.send failed on MAX_PRIVACY path: ${(sendResult as? AppResult.Failure)?.message}")
+                            SecureLog.w(TAG, "reticulum.send failed")
                             MessageRepository.STATUS_QUEUED
                         }
                     }

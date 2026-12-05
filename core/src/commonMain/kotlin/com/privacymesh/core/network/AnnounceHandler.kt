@@ -104,8 +104,7 @@ class AnnounceHandler @Inject constructor(
                 if (existingKey == null) {
                     conversationDao.update(existing.copy(peerX25519PublicKey = pin))
                 } else if (!existingKey.contentEquals(pin)) {
-                    val meshHex = parsed.meshId.joinToString("") { "%02x".format(it) }
-                    SecureLog.w(TAG, "meshId key mismatch: ignoring announce pubkey change for $meshHex")
+                    SecureLog.w(TAG, "TOFU mismatch: unexpected key for known peer")
                 }
             }
         }

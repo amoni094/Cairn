@@ -16,6 +16,11 @@ class RendezvousClientParseTest {
     }
 
     @Test
+    fun `parseTokenJson reads register response`() {
+        assertEquals("deadbeef", parseTokenJson("""{"token":"deadbeef"}"""))
+    }
+
+    @Test
     fun `registerJson round-trips meshId addresses ts`() {
         val body = registerJson("aabb", listOf("1.2.3.4:5555"), 99L)
         assertEquals("""{"meshId":"aabb","addresses":["1.2.3.4:5555"],"ts":99}""", body)

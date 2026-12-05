@@ -24,5 +24,5 @@ internal fun collectListenAddresses(port: Int): List<String> {
             }
         }
     }
-    return out
+    return Rfc1918Addresses.filter(out)
 }

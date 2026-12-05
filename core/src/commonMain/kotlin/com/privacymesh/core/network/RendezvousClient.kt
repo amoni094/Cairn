@@ -13,23 +13,30 @@ import io.ktor.http.ContentType
 import io.ktor.http.HttpHeaders
 
 /**
- * HTTP client for the public rendezvous peer list. meshIds are pseudonymous;
- * the list is unauthenticated.
+ * HTTP client for the public rendezvous peer list. meshIds are pseudonymous.
+ * GET /peers requires a bearer token issued on POST.
  */
 class RendezvousClient(
     private val serverUrl: String,
     private val httpClient: HttpClient,
 ) {
+    @Volatile
+    private var fetchToken: String? = null
+
     suspend fun register(meshId: String, addresses: List<String>) {
         val ts = System.currentTimeMillis()
-        httpClient.post("${base()}/peers") {
+        val filtered = Rfc1918Addresses.filter(addresses)
+        val body = httpClient.post("${base()}/peers") {
             header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
-            setBody(registerJson(meshId, addresses, ts))
-        }
+            setBody(registerJson(meshId, filtered, ts))
+        }.bodyAsText()
+        parseTokenJson(body)?.let { fetchToken = it }
     }
 
     suspend fun fetchPeers(excludeMeshId: String): List<PeerRecord> {
+        val token = fetchToken ?: return emptyList()
         val body = httpClient.get("${base()}/peers") {
+            header(HttpHeaders.Authorization, "Bearer $token")
             parameter("exclude", excludeMeshId)
         }.bodyAsText()
         return parsePeerListJson(body)
@@ -77,6 +84,19 @@ data class PeerRecord(
     val addresses: List<String>,
     val ts: Long,
 )
+
+internal fun parseTokenJson(body: String): String? {
+    val key = "\"token\""
+    val idx = body.indexOf(key)
+    if (idx < 0) return null
+    val colon = body.indexOf(':', idx + key.length)
+    if (colon < 0) return null
+    val q1 = body.indexOf('"', colon + 1)
+    if (q1 < 0) return null
+    val q2 = body.indexOf('"', q1 + 1)
+    if (q2 < 0) return null
+    return body.substring(q1 + 1, q2).ifEmpty { null }
+}
 
 internal fun registerJson(meshId: String, addresses: List<String>, ts: Long): String {
     val addr = addresses.joinToString(",") { "\"${jsonEsc(it)}\"" }
