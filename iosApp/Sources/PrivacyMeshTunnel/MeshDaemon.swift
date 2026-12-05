@@ -118,6 +118,7 @@ final class MeshDaemon {
         if replay.checkAndRemember(peeled.replayTag) { return }
         let delay = profile.delayMsForBucket(peeled.delayBucket)
         let work = {
+            guard self.running else { return }
             if Curve25519Helper.constantTimeEquals(peeled.nextDest, self.meshId) {
                 self.deliverInner(peeled.inner)
             } else if peeled.hopsFromExit <= 1 {
@@ -244,7 +245,8 @@ final class MeshDaemon {
         probes.rememberProbe(nonce: encoded.nonce, hopMeshIds: mixes.map { $0.meshId })
         let nonce = encoded.nonce
         queue.asyncAfter(deadline: .now() + 60) { [weak self] in
-            self?.probes.expireNonce(nonce)
+            guard let self, self.running else { return }
+            self.probes.expireNonce(nonce)
         }
     }
 
