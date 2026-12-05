@@ -30,6 +30,7 @@ enum class VpnState {
 internal object VpnStateStore {
     private const val PREFS_NAME = "mesh_vpn_state"
     const val KEY_STATE = "vpn_state"
+    const val KEY_FIRST_LAUNCH = "first_launch"
 
     fun prefs(context: Context): SharedPreferences =
         context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
@@ -76,6 +77,16 @@ class VpnViewModel @Inject constructor(
             SharingStarted.WhileSubscribed(5_000),
             preferences.cachedProfile.displayName,
         )
+
+    init {
+        // Auto-connect on first launch. Subsequent launches restore service state from VpnStateStore.
+        val prefs = VpnStateStore.prefs(context)
+        val firstLaunch = prefs.getBoolean(VpnStateStore.KEY_FIRST_LAUNCH, true)
+        if (firstLaunch) {
+            prefs.edit().putBoolean(VpnStateStore.KEY_FIRST_LAUNCH, false).apply()
+            requestConnect()
+        }
+    }
 
     /** Starts the permission activity if needed, otherwise the VPN service. */
     fun requestConnect() {
