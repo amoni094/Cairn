@@ -174,3 +174,108 @@ Mesh relay defaults **on** — the app relays traffic for other mesh nodes by de
 which is what makes the network useful. Tor relay, Tor bridge, rendezvous mailbox,
 and internet relay default **off** because they carry meaningfully different risk
 profiles and require an explicit decision to enable. All five can be toggled in Settings.
+
+---
+
+## Maximising privacy
+
+Install PrivacyMesh on both phone and PC. Use the PC as the endpoint for sensitive
+communication; treat the phone as a relay node only.
+
+Set the routing profile to **MAX_PRIVACY** on the PC. That enforces 3-hop Sphinx
+routing through non-AU RF mix nodes and is the strongest protection the engine
+offers. **BALANCED** is appropriate when you want privacy without MAX_PRIVACY
+latency, or when enough mix nodes are not yet reachable. **INTERNET_DOWN_RELAY**
+is for disaster or outage scenarios where availability matters more than privacy —
+it relaxes hop requirements so traffic can still move.
+
+Do not use the phone as an endpoint against a nation-state adversary. A compromised
+phone leaks decrypted content. The phone's relay function is safe regardless of
+compromise: a relay only ever sees Sphinx-wrapped ciphertext it cannot decrypt.
+
+Strongest practical setup: PC running MAX_PRIVACY; phone on the same LAN or via
+BLE / Wi-Fi Direct as a relay only; no sensitive input on the phone.
+
+Avoid `BearerType.TOR_AU` hops (AU-jurisdiction Tor exits). The routing engine
+already hard-rejects them; be aware of this if you configure advanced routing
+tables.
+
+The protocol makes no guarantees about endpoint security. Applications built on
+PrivacyMesh should use hardware-backed keys, ephemeral plaintext, and no disk
+caching of decrypted content.
+
+---
+
+## When the internet or mobile network goes down
+
+**Same LAN (router still powered, no internet)**
+
+If the router has power, devices on the same Wi-Fi network find each other
+automatically via mDNS (the WifiLan bearer). No configuration is needed.
+PrivacyMesh nodes on the same network mesh together and can relay traffic between
+each other. The router does not need to run PrivacyMesh — it is only a packet
+forwarder.
+
+**Phone to PC directly (no router, no internet)**
+
+Wi-Fi Direct: PrivacyMesh uses `WifiP2pManager` on Android to establish a
+peer-to-peer Wi-Fi connection between phone and PC. One device becomes a soft AP;
+the other connects. No router, no internet, roughly 30–50 m indoors. This is
+automatic — no manual pairing beyond both devices running PrivacyMesh.
+
+BLE: shorter range (~10 m) for low-bandwidth relay with no connection setup.
+Useful when Wi-Fi Direct is unavailable.
+
+**Extended mesh (neighbourhood / building scale)**
+
+Each PrivacyMesh node relays for others. If a neighbour also runs PrivacyMesh,
+your node can relay through theirs and vice versa, extending coverage beyond your
+LAN without internet. More nodes in the area means a more resilient mesh.
+
+LoRa (hardware required): longer range (kilometres) at very low bandwidth.
+Requires a physical LoRa radio module. Useful when BLE / Wi-Fi range is not
+enough. The LoRa bearer is experimental — see [Status and limitations](#status-and-limitations).
+
+**Router as a permanent relay node**
+
+Consumer routers running OpenWrt can run a PrivacyMesh node as a persistent
+background process, acting as an always-on relay for the LAN. This is not
+supported on stock TP-Link / ASUS firmware. A native (non-JVM) port of the
+PrivacyMesh core is required for memory-constrained routers — planned, not yet
+available. For now a low-power PC or Raspberry Pi running the desktop app serves
+the same purpose.
+
+---
+
+## Running PrivacyMesh on a home router
+
+**What works today (no router software needed)**
+
+An existing TP-Link, ASUS, or other consumer router works as the LAN fabric with
+no modification. Devices on the same Wi-Fi network discover each other via mDNS
+automatically. The router only forwards packets; it does not need to know about
+PrivacyMesh.
+
+**OpenWrt routers (TP-Link Archer series, some ASUS)**
+
+Many TP-Link Archer and ASUS routers support OpenWrt. With OpenWrt flashed, the
+router can run a future native PrivacyMesh binary as a persistent relay node.
+Check [OpenWrt hardware compatibility](https://openwrt.org/toh/start) before
+purchasing. A native port targeting MIPS/ARM is planned; the current JVM desktop
+binary is too large for typical router RAM (128–256 MB).
+
+**Recommended alternative today: Raspberry Pi or similar SBC**
+
+A Raspberry Pi 4 (or any low-power ARM Linux SBC) running the PrivacyMesh desktop
+app is a permanent always-on relay with no router firmware change. Connect it to
+the LAN, run the desktop binary, and it relays for all PrivacyMesh nodes on the
+network. Cost is roughly AU$80–120.
+
+**What a router node provides that a phone does not**
+
+- Always on — does not depend on a phone being present or charged
+- Stable LAN IP — consistent mDNS anchor for other nodes
+- No battery constraint — can run high-bandwidth relay profiles without draining
+  a device
+- Wired backhaul — if the router has a wired uplink to another router or building,
+  that link is available as a bearer
