@@ -1,0 +1,10 @@
+<service>
+  <id>privacymesh</id>
+  <name>PrivacyMesh</name>
+  <description>Sphinx onion-routed mesh VPN daemon</description>
+  <executable>%BASE%\privacymesh.exe</executable>
+  <arguments>--headless</arguments>
+  <log mode="roll"/>
+  <onfailure action="restart" delay="5 sec"/>
+  <onfailure action="restart" delay="10 sec"/>
+</service>

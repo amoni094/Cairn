@@ -7,6 +7,7 @@ import com.sun.jna.Structure
 import com.sun.jna.WString
 import com.sun.jna.ptr.IntByReference
 import com.sun.jna.ptr.LongByReference
+import java.io.File
 import java.net.InetAddress
 
 /**
@@ -336,7 +337,9 @@ object MacosTun : PlatformTun() {
 /**
  * Windows TUN backend via Wintun (`wintun.dll`) loaded with JNA.
  *
- * `wintun.dll` is MIT-licensed from https://www.wintun.net/ and is not bundled.
+ * `wintun.dll` is MIT-licensed from https://www.wintun.net/. Load order:
+ * PATH / application directory first, then extract classpath resource
+ * `win32-x86-64/wintun.dll` to a temp dir (see [resolveWintunSearchPath]).
  * [open] returns [TunHandle.fd] of `-1` if the DLL is missing or adapter/session
  * setup fails. [TunHandle.fd] is a [SessionRegistry] index, not a Win32 HANDLE.
  */
@@ -367,10 +370,63 @@ object WindowsTun : PlatformTun() {
     private fun loadLib(): WintunLib? {
         lib?.let { return it }
         return try {
+            // Prefer an already-installed DLL (PATH, cwd, next to the exe). If
+            // none is found, extract the classpath copy under
+            // win32-x86-64/wintun.dll into java.io.tmpdir and add that dir to
+            // JNA's search path. The tree ships an empty placeholder; replace
+            // it with the real WHQL-signed binary from https://www.wintun.net/
+            // (MIT) before packaging. Admin is required to create the adapter.
+            resolveWintunSearchPath()
             Native.load("wintun", WintunLib::class.java).also { lib = it }
         } catch (e: UnsatisfiedLinkError) {
             println("WindowsTun: wintun.dll not found. Download from https://www.wintun.net/ and place in PATH or the app directory.")
             null
+        }
+    }
+
+    /**
+     * Resolve `wintun.dll` for JNA.
+     *
+     * 1. If a non-empty `wintun.dll` is already on PATH, in `user.dir`, next to
+     *    the code source, or in `compose.application.resources.dir`, leave JNA's
+     *    default search alone.
+     * 2. Otherwise copy resource `win32-x86-64/wintun.dll` to
+     *    `%TEMP%/privacymesh-wintun/` and [Native.addSearchPath]. Empty
+     *    placeholders are skipped so a missing real DLL still fails closed.
+     */
+    private fun resolveWintunSearchPath() {
+        val dllName = "wintun.dll"
+        val candidates = mutableListOf<File>()
+        System.getProperty("compose.application.resources.dir")?.let {
+            candidates += File(it, dllName)
+        }
+        System.getProperty("user.dir")?.let { candidates += File(it, dllName) }
+        runCatching {
+            val loc = WindowsTun::class.java.protectionDomain.codeSource?.location ?: return@runCatching
+            if (loc.protocol == "file") {
+                val f = File(loc.toURI())
+                val dir = if (f.isFile) f.parentFile else f
+                candidates += File(dir, dllName)
+                dir.parentFile?.let { parent -> candidates += File(parent, dllName) }
+            }
+        }
+        System.getenv("PATH")?.split(File.pathSeparator)?.forEach { dir ->
+            candidates += File(dir, dllName)
+        }
+        if (candidates.any { it.isFile && it.length() > 0L }) return
+
+        val resource = WindowsTun::class.java.classLoader
+            .getResourceAsStream("win32-x86-64/wintun.dll") ?: return
+        resource.use { input ->
+            val bytes = input.readBytes()
+            if (bytes.isEmpty()) return
+            val destDir = File(System.getProperty("java.io.tmpdir"), "privacymesh-wintun")
+            destDir.mkdirs()
+            val dest = File(destDir, dllName)
+            if (!dest.isFile || dest.length() != bytes.size.toLong()) {
+                dest.writeBytes(bytes)
+            }
+            Native.addSearchPath("wintun", destDir.absolutePath)
         }
     }
 

@@ -1,0 +1,5 @@
+Wintun is Copyright (c) WireGuard LLC. MIT License.
+Source: https://www.wintun.net/
+The wintun.dll binary must be obtained separately from https://www.wintun.net/
+and placed in the application directory or on PATH.
+Administrator privileges are required to create the TUN adapter.
