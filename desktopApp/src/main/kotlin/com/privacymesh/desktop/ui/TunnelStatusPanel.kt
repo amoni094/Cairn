@@ -46,6 +46,7 @@ fun TunnelStatusPanel(
     config: DesktopTunnelConfig,
     onStart: () -> Unit,
     onStop: () -> Unit,
+    onOpenSettings: (() -> Unit)? = null,
 ) {
     val indicator = when (status) {
         TunnelStatus.STOPPED -> Color.Gray
@@ -81,6 +82,9 @@ fun TunnelStatusPanel(
                 onClick = onStop,
                 enabled = status == TunnelStatus.RUNNING || status == TunnelStatus.STARTING,
             ) { Text("Stop") }
+            if (onOpenSettings != null) {
+                Button(onClick = onOpenSettings) { Text("Settings") }
+            }
         }
     }
 }

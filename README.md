@@ -1,99 +1,108 @@
 # PrivacyMesh
 
-**Private communication that doesn't depend on the internet, mobile networks, or any
-infrastructure that can be compelled, surveilled, or backdoored.**
+**A privacy-preserving transport protocol. Route any application's traffic through
+an encrypted, decentralised mesh — without depending on the internet, mobile
+networks, or any infrastructure that can be compelled or backdoored.**
+
+PrivacyMesh is not a messaging application. It is a protocol and transport layer,
+analogous to a VPN, that any existing application can use as its network backend.
 
 ---
 
 ## What it does
 
-PrivacyMesh is a messenger that routes your messages through a multi-hop encrypted
-network built from whatever transport links are physically available — Bluetooth,
-Wi-Fi Direct, local Wi-Fi, LoRa radio, or internet/Tor as a last resort. Each hop
-only knows the previous and next node; no single node sees both sender and recipient.
+PrivacyMesh creates an encrypted multi-hop tunnel between devices using whatever
+physical links are available: Bluetooth, Wi-Fi Direct, local Wi-Fi, LoRa radio,
+or internet/Tor as a last resort. Each hop only knows its two immediate neighbours;
+no single node can see both sender and recipient.
 
-Messages are wrapped in onion-encrypted packets (Sphinx) before they leave your
+On **Android** it registers as a system VPN — all traffic from every app on the
+device is automatically routed through the mesh, with no changes required by those
+apps.
+
+On **Linux and macOS** it creates a TUN network interface (`pmesh0`). Any traffic
+is intercepted and routed through the mesh. For users without root access, a SOCKS5
+proxy on `127.0.0.1:1080` provides the same capability per-application.
+
+On **Windows** the SOCKS5 proxy is available now; a full TUN adapter via Wintun is
+planned for a future release.
+
+Packets are wrapped in Sphinx onion-encrypted envelopes before they leave your
 device. Each relay peels one layer, forwards the remainder, and learns nothing about
-the origin or destination of the message beyond its own two neighbours.
+origin or destination beyond its two neighbours.
 
 ---
 
 ## The problem it solves
 
-Every existing private messenger — Signal, WhatsApp, even Tor-based tools — relies on
-servers or network infrastructure that sits inside a jurisdiction. That infrastructure
-can be:
+Every existing privacy tool — Signal, Tor, WireGuard — depends on servers or
+network infrastructure sitting inside a jurisdiction. That infrastructure can be:
 
-- served a secret court order requiring metadata logging or key handover
+- compelled by secret court order to log metadata or hand over keys
 - backdoored at the hardware or OS level by the manufacturer's home government
 - simply switched off (internet shutdown, mobile network kill-switch)
 
-PrivacyMesh removes that single point of control. There is no server to compel. The
-"infrastructure" is the phones and devices of the people using it, communicating over
-radio waves and local wireless signals that physically cannot be centrally monitored.
+PrivacyMesh removes that single point of control. There is no server to compel.
+The infrastructure is the devices of the people using it, communicating over
+radio waves and local wireless signals that are physically impossible to
+centrally monitor at scale.
 
 ---
 
 ## How it differs from Tor
 
 Tor is an excellent tool and PrivacyMesh uses it as one optional transport. But Tor
-has structural limitations this project is designed to address:
+has structural limitations this project addresses:
 
-**Tor's exit and relay nodes are mostly internet servers.**
-Running a Tor relay requires a publicly routable IP address and meaningful bandwidth.
-That concentrates the relay population in datacentres owned by a small number of
-hosting providers in a small number of countries. Governments with broad legal reach
-(or signals intelligence capability) can, over time, observe a meaningful fraction of
-Tor traffic at the entry and exit points even without breaking the cryptography — a
-technique called traffic correlation.
+**Tor relay nodes are mostly internet servers.** Running a Tor relay requires a
+publicly routable IP address. That concentrates the relay population in datacentres
+in a small number of countries. Governments with broad legal reach can observe a
+meaningful fraction of Tor entry and exit traffic over time — traffic correlation
+without breaking the cryptography.
 
-**PrivacyMesh uses modalities that cannot be centrally controlled.**
+**PrivacyMesh uses modalities that cannot be centrally controlled:**
 
-| Transport | Practical range | Why it's hard to surveil centrally |
+| Transport | Range | Why it resists central surveillance |
 |---|---|---|
-| BLE (Bluetooth Low Energy) | ~10–50 m | Each hop is a personal device; there is no BLE backbone to tap |
+| BLE (Bluetooth Low Energy) | ~10–50 m | Each hop is a personal device; no BLE backbone to tap |
 | Wi-Fi Direct | ~100–200 m | Peer-to-peer; no access point in the path |
-| Wi-Fi LAN | Local network | Inside a home/office; ISP sees encrypted blobs, not content |
-| LoRa radio | 1–15 km | Licence-free sub-GHz band; no telco infrastructure involved |
+| Wi-Fi LAN | Local network | Inside a home/office; ISP sees encrypted blobs only |
+| LoRa radio | 1–15 km | Licence-free sub-GHz band; no telco infrastructure |
 | Tor / internet | Global | Used only when needed, as one hop among several |
 
-A three-hop PrivacyMesh path might traverse BLE → Wi-Fi Direct → LoRa. No government
-agency has a tap on your neighbour's Bluetooth stack. The short-range modalities are
+A three-hop path might traverse BLE → Wi-Fi Direct → LoRa. No government agency
+has a tap on your neighbour's Bluetooth stack. The short-range modalities are
 physically impossible to centralise in the way that internet backbone links are.
 
 **PrivacyMesh works when the internet and mobile networks are down.**
 
 BLE, Wi-Fi Direct, and LoRa routes require no internet connection and no mobile
-signal. As long as a chain of devices exists between sender and recipient, messages
-can transit. This is the scenario Tor cannot address at all: a city-wide internet
-blackout, a mobile network kill-switch, or a remote location with no coverage.
+signal. As long as a chain of devices exists between sender and recipient, traffic
+can transit. Tor cannot address this scenario at all.
 
 ---
 
 ## Routing profiles
 
-| Profile | What it does |
+| Profile | Behaviour |
 |---|---|
-| **Balanced** (default) | Prefers ordinary internet/mobile paths where available. The app stays installed as a silent relay node, strengthening the mesh for others. Falls back to short-range modalities automatically when internet is unavailable. |
-| **Max Privacy** | Forces entry and exit hops to use non-internet bearers (BLE, Wi-Fi Direct, LoRa). Internet/Tor may appear in middle hops. Maximises resistance to traffic correlation. |
+| **Balanced** (default) | Prefers ordinary internet/mobile paths where available. The app relays for other nodes silently. Falls back to short-range modalities automatically when internet is unavailable. |
+| **Max Privacy** | Forces entry and exit hops to use non-internet bearers (BLE, Wi-Fi Direct, LoRa). Internet/Tor may appear in middle hops only. Maximises resistance to traffic correlation. |
 | **Internet Down Relay** | Activates when internet and mobile are both detected as unavailable. Routes exclusively over local wireless and radio bearers. |
-| **SOS** | Emergency beacon burst over all available bearers simultaneously. Encodes GPS and distress payload; does not require the recipient to be online. |
+| **SOS** (Android only) | Emergency beacon burst over all available bearers simultaneously. |
 
 ---
 
-## Status and limitations
+## Platform support
 
-This is **beta / experimental** software. Do not rely on it as your sole means of
-communication in a life-safety situation. Specific limitations:
+| Platform | Tunnel method | Root required | SOCKS5 fallback |
+|---|---|---|---|
+| Android | System VPN (`VpnService`) | No | No (VPN covers all apps) |
+| Linux | TUN device (`pmesh0`) | Yes | Yes — port 1080 |
+| macOS | TUN device (`utunN`) | Yes | Yes — port 1080 |
+| Windows | — (Wintun, planned) | — | Yes — port 1080 |
 
-- LoRa hardware support requires a physical LoRa module; the software layer is
-  implemented but device drivers are platform-specific.
-- Reticulum network stack integration (used for RF bearers) is experimental.
-- Desktop SQLite is not encrypted in Phase 1 — protect the data directory with full
-  disk encryption and 0600 permissions.
-- A backdoored OS, compromised JVM, or unlocked stolen device can unwrap keys.
-  Keystore/PKCS12 raises the bar against filesystem theft; it does not protect against
-  a malicious kernel or OEM backdoor.
+Minimum Android API: 26. JVM minimum: JDK 17.
 
 ---
 
@@ -108,8 +117,11 @@ Requires JDK 21 (Temurin recommended) and Android SDK for the Android target.
 # Desktop JVM
 ./gradlew :desktopApp:run
 
-# Core unit tests (25 tests, includes Sphinx round-trip)
+# Protocol core tests (25 tests: Sphinx, Curve25519, ChaCha20, HKDF, HMAC)
 ./gradlew :core:jvmTest
+
+# Tunnel layer tests (5 tests: IP packet parsing, NAT session table)
+./gradlew :tunnelCore:jvmTest
 ```
 
 ---
@@ -117,38 +129,44 @@ Requires JDK 21 (Temurin recommended) and Android SDK for the Android target.
 ## Module structure
 
 ```
-            +-------------+
-            |    core     |  commonMain: Sphinx onion crypto, HKDF, ChaCha20,
-            |             |  Curve25519, routing engine, messaging, DB interfaces
-            |  androidMain|  Android Keystore + Room/SQLCipher
-            |    jvmMain  |  PKCS12 + sqlite-jdbc
-            +------+------+
-                   ^
-          +--------+--------+
-          |                 |
-   +------+------+   +------+------+
-   | androidApp  |   | desktopApp  |
-   | Hilt+Compose|   | Koin+Compose|
-   | BLE/WiFi/FGS|   | TCP LAN/Tor |
-   +-------------+   +-------------+
+privacy-mesh-kmp/
+├── core/           Protocol layer: Sphinx onion crypto, Curve25519, ChaCha20,
+│                   HKDF, bearer management, routing engine, LXMF envelope.
+│                   Platform-independent. No UI.
+│
+├── tunnelCore/     Tunnel abstraction: IPv4 packet parser, NAT session table,
+│                   MeshTunnelEngine (tun↔mesh bridge), SOCKS5 server skeleton,
+│                   TunnelConfig. Depends on :core.
+│
+├── androidApp/     Android: VpnService (routes all device traffic), VPN UI,
+│                   SOS beacon, settings and routing profile selection.
+│
+└── desktopApp/     JVM: TUN device (Linux/macOS via JNA, Windows stub),
+                    SOCKS5 proxy server (port 1080), tunnel status UI.
 ```
 
-Core never depends on androidApp or desktopApp.
+`:core` and `:tunnelCore` never depend on `:androidApp` or `:desktopApp`.
 
 ---
 
-## Platform support
+## Status and limitations
 
-| Platform | Min version | Bearers | SOS | Key storage | Database |
-|---|---|---|---|---|---|
-| Android | API 26+ | BLE, Wi-Fi Direct, Wi-Fi LAN, Tor | Yes | Android Keystore AES-256-GCM | Room + SQLCipher 4.5.4 |
-| Linux JVM | JDK 17+ | TCP/UDP LAN, Tor | No | PKCS12 `~/.config/privacymesh/` | sqlite-jdbc (0600) |
-| macOS JVM | JDK 17+ | same as Linux | No | same PKCS12 | same |
-| Windows JVM | JDK 17+ | same as Linux | No | PKCS12 (no POSIX perms) | sqlite-jdbc |
+This is **beta / experimental** software. Do not rely on it as your sole means of
+communication in a life-safety situation.
+
+- LoRa hardware support requires a physical LoRa module; device drivers are
+  platform-specific and not yet included.
+- Reticulum network stack integration (RF bearers) is experimental.
+- Windows TUN adapter (Wintun) is not yet implemented; SOCKS5 is available.
+- Desktop SQLite is not encrypted in Phase 1 — protect the data directory with
+  full-disk encryption and 0600 permissions.
+- A backdoored OS, compromised JVM, or unlocked stolen device can unwrap keys.
+  Keystore/PKCS12 raises the bar against filesystem theft; it does not protect
+  against a malicious kernel or OEM backdoor.
 
 ---
 
 ## Relay defaults
 
-Mesh relay, Tor relay/bridge, mailbox, and internet relay all default **off**.
+Mesh relay, Tor relay/bridge, and internet relay all default **off**.
 The app never relays traffic on your behalf without explicit opt-in.

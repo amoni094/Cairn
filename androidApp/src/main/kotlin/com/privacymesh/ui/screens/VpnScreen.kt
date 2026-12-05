@@ -36,7 +36,9 @@ import com.privacymesh.vpn.VpnViewModel
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun VpnScreen(
-    onBack: () -> Unit,
+    onBack: (() -> Unit)?,
+    onOpenSettings: (() -> Unit)? = null,
+    onOpenSos: (() -> Unit)? = null,
     vpnViewModel: VpnViewModel = hiltViewModel(),
 ) {
     val vpnState by vpnViewModel.vpnState.collectAsStateWithLifecycle()
@@ -46,8 +48,10 @@ fun VpnScreen(
             TopAppBar(
                 title = { Text(stringResource(R.string.vpn_title)) },
                 navigationIcon = {
-                    IconButton(onClick = onBack) {
-                        Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null)
+                    if (onBack != null) {
+                        IconButton(onClick = onBack) {
+                            Icon(Icons.AutoMirrored.Outlined.ArrowBack, contentDescription = null)
+                        }
                     }
                 },
             )
