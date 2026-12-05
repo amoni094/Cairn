@@ -2,7 +2,11 @@ package com.privacymesh.desktop.tun
 
 import com.sun.jna.Library
 import com.sun.jna.Native
+import com.sun.jna.Pointer
 import com.sun.jna.Structure
+import com.sun.jna.WString
+import com.sun.jna.ptr.IntByReference
+import com.sun.jna.ptr.LongByReference
 import java.net.InetAddress
 
 /**
@@ -31,7 +35,7 @@ sealed class PlatformTun {
 
     companion object {
         /**
-         * @return the TUN backend for `os.name` (Windows is a Phase-2 stub)
+         * @return the TUN backend for `os.name` (Windows uses Wintun via JNA)
          */
         fun forCurrentOs(): PlatformTun {
             val os = System.getProperty("os.name").orEmpty().lowercase()
@@ -261,15 +265,152 @@ internal object PosixLibC {
 }
 
 /**
- * Windows backend. Wintun JNI is Phase 2; this always returns a dead handle.
+ * Windows TUN backend via Wintun (`wintun.dll`) loaded with JNA.
+ *
+ * `wintun.dll` is MIT-licensed from https://www.wintun.net/ and is not bundled.
+ * [open] returns [TunHandle.fd] of `-1` if the DLL is missing or adapter/session
+ * setup fails. [TunHandle.fd] is a [SessionRegistry] index, not a Win32 HANDLE.
  */
 object WindowsTun : PlatformTun() {
+    /** JNA mapping of the Wintun userspace API in `wintun.dll`. */
+    interface WintunLib : Library {
+        fun WintunCreateAdapter(name: WString, tunnelType: WString, requestedGUID: Pointer?): Pointer?
+        fun WintunOpenAdapter(name: WString): Pointer?
+        fun WintunCloseAdapter(adapter: Pointer)
+        fun WintunDeleteDriver(): Boolean
+        fun WintunStartSession(adapter: Pointer, capacity: Int): Pointer?
+        fun WintunEndSession(session: Pointer)
+        fun WintunGetAdapterLuid(adapter: Pointer, luid: LongByReference)
+        fun WintunReceivePacket(session: Pointer, packetSize: IntByReference): Pointer?
+        fun WintunReleaseReceivePacket(session: Pointer, packet: Pointer)
+        fun WintunAllocateSendPacket(session: Pointer, packetSize: Int): Pointer?
+        fun WintunSendPacket(session: Pointer, packet: Pointer)
+        fun WintunGetReadWaitEvent(session: Pointer): Pointer?
+    }
+
+    private const val WINTUN_MIN_RING_CAPACITY = 0x20000   // 128 KiB
+    private const val WINTUN_MAX_RING_CAPACITY = 0x4000000 // 64 MiB
+    private const val DEFAULT_RING_CAPACITY = 0x400000     // 4 MiB
+    private const val TUNNEL_TYPE = "PrivacyMesh"
+
+    @Volatile private var lib: WintunLib? = null
+
+    private fun loadLib(): WintunLib? {
+        lib?.let { return it }
+        return try {
+            Native.load("wintun", WintunLib::class.java).also { lib = it }
+        } catch (e: UnsatisfiedLinkError) {
+            println("WindowsTun: wintun.dll not found. Download from https://www.wintun.net/ and place in PATH or the app directory.")
+            null
+        }
+    }
+
     override fun open(name: String, address: String, prefixLen: Int, mtu: Int): TunHandle {
-        println("WindowsTun: Wintun JNI is Phase 2; returning stub handle for $name")
-        return TunHandle(-1, "stub")
+        val wintun = loadLib() ?: return TunHandle(-1, "error")
+        // Try to open existing adapter first (idempotent), then create
+        val wName = WString(name)
+        val adapter = wintun.WintunOpenAdapter(wName)
+            ?: wintun.WintunCreateAdapter(wName, WString(TUNNEL_TYPE), null)
+            ?: run {
+                println("WindowsTun: failed to create or open adapter '$name'")
+                return TunHandle(-1, "error")
+            }
+        val session = wintun.WintunStartSession(adapter, DEFAULT_RING_CAPACITY)
+            ?: run {
+                println("WindowsTun: WintunStartSession failed for '$name'")
+                wintun.WintunCloseAdapter(adapter)
+                return TunHandle(-1, "error")
+            }
+        configureAddress(name, address, prefixLen, mtu)
+        val idx = SessionRegistry.register(adapter, session, wintun)
+        return TunHandle(idx, name)
     }
 
     override fun close(handle: TunHandle) {
-        // stub — no native fd
+        SessionRegistry.release(handle.fd)
+    }
+
+    /**
+     * Read one raw IP packet from the Wintun session.
+     *
+     * Returns `null` when the handle is unknown or no packet is currently
+     * queued ([WintunLib.WintunReceivePacket] is non-blocking).
+     */
+    fun readPacket(handle: TunHandle): ByteArray? {
+        val entry = SessionRegistry.get(handle.fd) ?: return null
+        val sizeRef = IntByReference()
+        val ptr = entry.wintun.WintunReceivePacket(entry.session, sizeRef) ?: return null
+        val size = sizeRef.value
+        val bytes = ptr.getByteArray(0, size)
+        entry.wintun.WintunReleaseReceivePacket(entry.session, ptr)
+        return bytes
+    }
+
+    /**
+     * Write one raw IP packet into the Wintun session.
+     *
+     * @return `false` if the handle is unknown or the send ring is full
+     */
+    fun writePacket(handle: TunHandle, packet: ByteArray): Boolean {
+        val entry = SessionRegistry.get(handle.fd) ?: return false
+        val ptr = entry.wintun.WintunAllocateSendPacket(entry.session, packet.size) ?: return false
+        ptr.write(0, packet, 0, packet.size)
+        entry.wintun.WintunSendPacket(entry.session, ptr)
+        return true
+    }
+
+    private fun configureAddress(name: String, address: String, prefixLen: Int, mtu: Int) {
+        // netsh interface ip set address — requires admin. Best-effort.
+        runCatching {
+            ProcessBuilder("netsh", "interface", "ip", "set", "address",
+                "name=$name", "static", address, prefixLenToMask(prefixLen))
+                .redirectErrorStream(true)
+                .start()
+                .waitFor()
+        }.onFailure { println("WindowsTun: netsh address config failed: ${it.message}") }
+        runCatching {
+            ProcessBuilder("netsh", "interface", "ipv4", "set", "subinterface",
+                name, "mtu=$mtu", "store=persistent")
+                .redirectErrorStream(true)
+                .start()
+                .waitFor()
+        }.onFailure { println("WindowsTun: netsh MTU config failed: ${it.message}") }
+    }
+
+    private fun prefixLenToMask(prefixLen: Int): String {
+        val bits = prefixLen.coerceIn(0, 32)
+        val mask = if (bits == 0) 0 else -1 shl (32 - bits)
+        return "${(mask ushr 24) and 0xff}.${(mask ushr 16) and 0xff}.${(mask ushr 8) and 0xff}.${mask and 0xff}"
+    }
+}
+
+/**
+ * Thread-safe registry mapping int handles to live Wintun sessions.
+ *
+ * [TunHandle.fd] on Windows is an index into this map rather than a kernel fd.
+ */
+private object SessionRegistry {
+    data class Entry(
+        val adapter: Pointer,
+        val session: Pointer,
+        val wintun: WindowsTun.WintunLib,
+    )
+
+    private val map = java.util.concurrent.ConcurrentHashMap<Int, Entry>()
+    private val counter = java.util.concurrent.atomic.AtomicInteger(0)
+
+    fun register(adapter: Pointer, session: Pointer, wintun: WindowsTun.WintunLib): Int {
+        val id = counter.incrementAndGet()
+        map[id] = Entry(adapter, session, wintun)
+        return id
+    }
+
+    fun get(id: Int): Entry? = map[id]
+
+    fun release(id: Int) {
+        map.remove(id)?.let { entry ->
+            runCatching { entry.wintun.WintunEndSession(entry.session) }
+            runCatching { entry.wintun.WintunCloseAdapter(entry.adapter) }
+        }
     }
 }

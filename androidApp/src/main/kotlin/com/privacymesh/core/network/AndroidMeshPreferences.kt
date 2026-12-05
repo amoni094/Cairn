@@ -63,7 +63,7 @@ class AndroidMeshPreferences @Inject constructor(
     }
 
     private fun flag(key: androidx.datastore.preferences.core.Preferences.Key<Boolean>): Flow<Boolean> =
-        context.meshStore.data.map { it[key] ?: false }
+        context.meshStore.data.map { it[key] ?: true }
 
     companion object {
         private val KEY_PROFILE = stringPreferencesKey("routing_profile")

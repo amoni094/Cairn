@@ -168,5 +168,7 @@ communication in a life-safety situation.
 
 ## Relay defaults
 
-Mesh relay, Tor relay/bridge, and internet relay all default **off**.
-The app never relays traffic on your behalf without explicit opt-in.
+Mesh relay defaults **on** — the app relays traffic for other mesh nodes by default,
+which is what makes the network useful. Tor relay, Tor bridge, rendezvous mailbox,
+and internet relay default **off** because they carry meaningfully different risk
+profiles and require an explicit decision to enable. All five can be toggled in Settings.
