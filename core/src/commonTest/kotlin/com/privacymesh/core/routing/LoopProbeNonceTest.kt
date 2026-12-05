@@ -18,7 +18,7 @@ class LoopProbeNonceTest {
         val nonce = ByteArray(LoopProbeDispatcher.NONCE_LEN) { 0xA5.toByte() }
         val sentAt = System.currentTimeMillis() - 40
         tracker.rememberProbe(nonce, hops, sentAt)
-        val payload = probePayload(nonce = nonce, sentAt = 0L, hops = hops)
+        val payload = nonce.copyOf()
 
         assertTrue(tracker.recordAck(payload))
         assertTrue(tracker.hasSamplesFor(hops[0]))
@@ -27,7 +27,7 @@ class LoopProbeNonceTest {
         assertEquals(0.0, tracker.failRate(hops[0]))
 
         val wrong = nonce.copyOf().also { it[0] = (it[0] + 1).toByte() }
-        val wrongPayload = probePayload(nonce = wrong, sentAt = System.currentTimeMillis(), hops = hops)
+        val wrongPayload = wrong.copyOf()
         assertFalse(tracker.recordAck(wrongPayload))
         assertEquals(0.0, tracker.failRate(hops[0]))
 
@@ -45,11 +45,7 @@ class LoopProbeNonceTest {
             staleHops,
             System.currentTimeMillis() - (LoopProbeTracker.ACK_TIMEOUT_MS + 1_000L),
         )
-        val stalePayload = probePayload(
-            nonce = staleNonce,
-            sentAt = System.currentTimeMillis(),
-            hops = staleHops,
-        )
+        val stalePayload = staleNonce.copyOf()
         assertFalse(tracker.recordAck(stalePayload))
         assertTrue(tracker.hasSamplesFor(staleHops[0]))
         assertEquals(1.0, tracker.failRate(staleHops[0]))

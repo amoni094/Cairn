@@ -4,8 +4,8 @@ import XCTest
 final class LoopProbeTrackerTests: XCTestCase {
     func testNonceIsRandom() {
         let hops = Self.hops(seed: 1)
-        let a = LoopProbeTracker.encode(hopMeshIds: hops)
-        let b = LoopProbeTracker.encode(hopMeshIds: hops)
+        let a = LoopProbeTracker.encode()
+        let b = LoopProbeTracker.encode()
         XCTAssertNotEqual(a.nonce, b.nonce)
         XCTAssertEqual(a.nonce.count, LoopProbeTracker.nonceLen)
         XCTAssertTrue(LoopProbeTracker.isProbe(a.inner))
@@ -15,7 +15,7 @@ final class LoopProbeTrackerTests: XCTestCase {
     func testCorrectNonceAccepted() {
         let tracker = LoopProbeTracker()
         let hops = Self.hops(seed: 2)
-        let encoded = LoopProbeTracker.encode(hopMeshIds: hops)
+        let encoded = LoopProbeTracker.encode()
         let sentAt = LoopProbeTracker.nowMs() - 40
         tracker.rememberProbe(nonce: encoded.nonce, hopMeshIds: hops, sentAtMs: sentAt)
         XCTAssertTrue(tracker.recordAck(encoded.inner))
@@ -29,7 +29,7 @@ final class LoopProbeTrackerTests: XCTestCase {
     func testWrongNonceDropped() {
         let tracker = LoopProbeTracker()
         let hops = Self.hops(seed: 3)
-        let encoded = LoopProbeTracker.encode(hopMeshIds: hops)
+        let encoded = LoopProbeTracker.encode()
         tracker.rememberProbe(nonce: encoded.nonce, hopMeshIds: hops)
         var wrong = encoded.inner
         wrong[LoopProbeTracker.nonceOffset] ^= 0xFF
@@ -41,7 +41,7 @@ final class LoopProbeTrackerTests: XCTestCase {
     func testTimeoutMarksFail() {
         let tracker = LoopProbeTracker()
         let hops = Self.hops(seed: 4)
-        let encoded = LoopProbeTracker.encode(hopMeshIds: hops)
+        let encoded = LoopProbeTracker.encode()
         let sentAt = LoopProbeTracker.nowMs()
         tracker.rememberProbe(nonce: encoded.nonce, hopMeshIds: hops, sentAtMs: sentAt)
         tracker.expireStale(now: sentAt + LoopProbeTracker.ackTimeoutMs + 1)
@@ -54,7 +54,7 @@ final class LoopProbeTrackerTests: XCTestCase {
     func testReplayDropped() {
         let tracker = LoopProbeTracker()
         let hops = Self.hops(seed: 5)
-        let encoded = LoopProbeTracker.encode(hopMeshIds: hops)
+        let encoded = LoopProbeTracker.encode()
         tracker.rememberProbe(nonce: encoded.nonce, hopMeshIds: hops)
         XCTAssertTrue(tracker.recordAck(encoded.inner))
         XCTAssertFalse(tracker.recordAck(encoded.inner))

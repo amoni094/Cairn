@@ -34,8 +34,8 @@ fun interface MeshLocalDelivery {
  * → [ReplayCache.checkAndRemember] on success (losers of the race drop) → forward.
  *
  * After peel: dest == self delivers inner locally (TUN frames, LXMF, or loop-probe ACKs).
- * hopsFromExit <= 1 is the exit mix and forwards the inner plaintext (TUN/LXMF),
- * never a re-encoded Sphinx packet. Relays (hopsFromExit > 1) forward the remaining onion.
+ * [SphinxLayer.PeeledHop.isExit] (dest-MAC match) is the exit mix and forwards the
+ * inner plaintext (TUN/LXMF), never a re-encoded Sphinx packet. Relays forward the onion.
  *
  * Exit-mix delivery is a [SphinxLayer.PAYLOAD_LEN]-byte inner, not a
  * [SphinxLayer.WIRE_LEN]-byte onion. Relays forward encode(peeled.packet),
@@ -87,11 +87,12 @@ class InboundPacketHandler(
     }
 
     suspend fun handle(raw: ByteArray) {
-        if (raw.size != SphinxLayer.WIRE_LEN) {
+        val onion = SphinxLayer.extractSphinx(raw)
+        if (onion == null) {
             deliverInner(raw)
             return
         }
-        val packet = sphinx.decode(raw) ?: return
+        val packet = sphinx.decode(onion) ?: return
         val priv = when (val r = keys.mixX25519Private()) {
             is AppResult.Success -> r.value
             is AppResult.Failure -> return
@@ -113,7 +114,7 @@ class InboundPacketHandler(
                             val inner = peeled.value.packet.payload
                             if (us != null && dest.constantTimeEquals(us)) {
                                 deliverInner(inner)
-                            } else if (peeled.value.hopsFromExit <= 1) {
+                            } else if (peeled.value.isExit) {
                                 reticulum.send(dest, inner)
                             } else {
                                 reticulum.send(dest, sphinx.encode(peeled.value.packet))
@@ -137,13 +138,13 @@ class InboundPacketHandler(
      */
     internal suspend fun deliverInner(payload: ByteArray) {
         if (isCover(payload)) return
-        if (LoopProbeDispatcher.isProbe(payload)) {
+        if (payload.size >= LoopProbeDispatcher.NONCE_LEN) {
             val nonceEnd = LoopProbeDispatcher.NONCE_OFFSET + LoopProbeDispatcher.NONCE_LEN
-            if (payload.size < nonceEnd) return
             val nonce = payload.copyOfRange(LoopProbeDispatcher.NONCE_OFFSET, nonceEnd)
-            if (!loopProbes.hasPendingNonce(nonce)) return
-            loopProbes.recordAck(payload)
-            return
+            if (loopProbes.hasPendingNonce(nonce)) {
+                loopProbes.recordAck(payload)
+                return
+            }
         }
         if (payload.size >= TUNNEL_FRAME_MAGIC_LEN &&
             payload[0] == TUNNEL_FRAME_MAGIC_0 &&
@@ -181,9 +182,9 @@ class InboundPacketHandler(
 
         /** True for Sphinx wire or a forwarded inner that [handle] can ingest. */
         fun isOnionOrInner(raw: ByteArray): Boolean {
-            if (raw.size == SphinxLayer.WIRE_LEN) return true
+            if (SphinxLayer.extractSphinx(raw) != null) return true
+            if (raw.size == SphinxLayer.PAYLOAD_LEN) return true
             if (isCover(raw)) return true
-            if (LoopProbeDispatcher.isProbe(raw)) return true
             if (raw.size >= TUNNEL_FRAME_MAGIC_LEN &&
                 raw[0] == TUNNEL_FRAME_MAGIC_0 &&
                 raw[1] == TUNNEL_FRAME_MAGIC_1

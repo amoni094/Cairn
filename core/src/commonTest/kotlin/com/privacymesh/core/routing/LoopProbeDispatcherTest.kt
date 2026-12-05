@@ -16,11 +16,7 @@ class LoopProbeDispatcherTest {
             ByteArray(SphinxLayer.DEST_LEN) { 3 },
         )
         val nonce = ByteArray(LoopProbeDispatcher.NONCE_LEN) { 7 }
-        val payload = probePayload(
-            nonce = nonce,
-            sentAt = System.currentTimeMillis() - 40,
-            hops = hops,
-        )
+        val payload = nonce.copyOf()
         tracker.rememberProbe(nonce, hops, System.currentTimeMillis() - 40)
         assertTrue(LoopProbeDispatcher.isProbe(payload))
         assertTrue(LoopProbeDispatcher.recordAck(tracker, payload))
@@ -38,31 +34,16 @@ class LoopProbeDispatcherTest {
             ByteArray(SphinxLayer.DEST_LEN) { 2 },
             ByteArray(SphinxLayer.DEST_LEN) { 3 },
         )
-        val payload = probePayload(
-            nonce = ByteArray(LoopProbeDispatcher.NONCE_LEN) { 9 },
-            sentAt = 0L,
-            hops = hops,
-        )
+        val payload = ByteArray(LoopProbeDispatcher.NONCE_LEN) { 9 }
         assertFalse(LoopProbeDispatcher.recordAck(tracker, payload))
         assertFalse(tracker.hasSamplesFor(hops[0]))
         assertFalse(tracker.hasSamples)
     }
-}
 
-internal fun probePayload(
-    nonce: ByteArray,
-    sentAt: Long,
-    hops: List<ByteArray>,
-): ByteArray {
-    val payload = ByteArray(
-        LoopProbeDispatcher.HEADER_LEN + SphinxLayer.HOPS * SphinxLayer.DEST_LEN,
-    )
-    payload[0] = LoopProbeDispatcher.MAGIC_0
-    payload[1] = LoopProbeDispatcher.MAGIC_1
-    nonce.copyInto(payload, LoopProbeDispatcher.NONCE_OFFSET)
-    LoopProbeDispatcher.writeLongBe(payload, LoopProbeDispatcher.TIMESTAMP_OFFSET, sentAt)
-    hops.forEachIndexed { i, id ->
-        id.copyInto(payload, LoopProbeDispatcher.HEADER_LEN + i * SphinxLayer.DEST_LEN)
+    @Test
+    fun `probe inner is nonce only`() {
+        assertEquals(16, LoopProbeDispatcher.HEADER_LEN)
+        assertEquals(0, LoopProbeDispatcher.NONCE_OFFSET)
+        assertEquals(16, LoopProbeDispatcher.NONCE_LEN)
     }
-    return payload
 }

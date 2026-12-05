@@ -6,13 +6,13 @@ final class ProtocolConstantsTests: XCTestCase {
     func testSphinxWireLayout() {
         XCTAssertEqual(SphinxLayer.hops, 3)
         XCTAssertEqual(SphinxLayer.alphaLen, 32)
-        XCTAssertEqual(SphinxLayer.blockLen, 50)
-        XCTAssertEqual(SphinxLayer.betaLen, 200)
+        XCTAssertEqual(SphinxLayer.blockLen, 49)
+        XCTAssertEqual(SphinxLayer.betaLen, 196)
         XCTAssertEqual(SphinxLayer.gammaLen, 16)
-        XCTAssertEqual(SphinxLayer.payloadLen, 200)
+        XCTAssertEqual(SphinxLayer.payloadLen, 204)
         XCTAssertEqual(SphinxLayer.payloadTagLen, 16)
-        XCTAssertEqual(SphinxLayer.innerLen, 184)
-        XCTAssertEqual(SphinxLayer.destCoveredLen, 168)
+        XCTAssertEqual(SphinxLayer.innerLen, 188)
+        XCTAssertEqual(SphinxLayer.destCoveredLen, 172)
         XCTAssertEqual(SphinxLayer.wireLen, 448)
         XCTAssertEqual(SphinxLayer.wireLen,
                        SphinxLayer.alphaLen + SphinxLayer.betaLen + SphinxLayer.gammaLen + SphinxLayer.payloadLen)
@@ -38,7 +38,7 @@ final class ProtocolConstantsTests: XCTestCase {
         XCTAssertEqual(MeshTunnelFrame.cover1, 0xAD)
         XCTAssertEqual(LoopProbeTracker.magic0, 0x4C)
         XCTAssertEqual(LoopProbeTracker.magic1, 0x50)
-        XCTAssertEqual(RoutingProfile.maxPrivacy.tunMtu, 160)
+        XCTAssertEqual(RoutingProfile.maxPrivacy.tunMtu, 164)
     }
 }
 
@@ -105,7 +105,7 @@ final class SphinxRoundtripTests: XCTestCase {
                 return XCTFail("peel hop \(i) failed")
             }
             XCTAssertEqual(peeled.nextDest, hops[i].destinationHash)
-            XCTAssertEqual(peeled.hopsFromExit, 3 - i)
+            XCTAssertEqual(peeled.isExit, i == 2)
             XCTAssertEqual(peeled.delayBucket, i)
             if i < 2 {
                 pkt = SphinxLayer.encode(peeled.packet)
@@ -209,7 +209,7 @@ final class LxmfAndFrameTests: XCTestCase {
     func testLoopProbeNonceAck() {
         let tracker = LoopProbeTracker()
         let hops = (0..<3).map { _ in Data(repeating: 1, count: 16) }
-        let encoded = LoopProbeTracker.encode(hopMeshIds: hops)
+        let encoded = LoopProbeTracker.encode()
         XCTAssertTrue(LoopProbeTracker.isProbe(encoded.inner))
         tracker.rememberProbe(nonce: encoded.nonce, hopMeshIds: hops)
         XCTAssertTrue(tracker.hasPendingNonce(encoded.nonce))

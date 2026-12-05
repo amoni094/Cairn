@@ -39,13 +39,12 @@ class DraftQueueSphinxHopTest {
         assertTrue(wrapped is AppResult.Success)
         var packet = (wrapped as AppResult.Success).value
         val expected = listOf(meshIds[1], meshIds[2], recipient)
-        val expectedHopsFromExit = listOf(3, 2, 1)
         for (i in privs.indices) {
             val peeled = layer.processHop(privs[i], packet)
             assertTrue(peeled is AppResult.Success, "peel failed at hop $i: $peeled")
             val hop = (peeled as AppResult.Success).value
             assertContentEquals(expected[i], hop.nextDestination)
-            assertTrue(hop.hopsFromExit == expectedHopsFromExit[i], "hopsFromExit at $i")
+            assertTrue(hop.isExit == (i == SphinxLayer.HOPS - 1), "isExit at $i")
             packet = hop.packet
         }
         assertTrue(packet.payload.copyOf("hop dest".encodeToByteArray().size).contentEquals("hop dest".encodeToByteArray()))

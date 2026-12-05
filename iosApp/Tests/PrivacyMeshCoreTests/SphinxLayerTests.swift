@@ -4,7 +4,7 @@ import XCTest
 final class SphinxLayerTests: XCTestCase {
     func testWrapPeelRoundTrip() {
         let (hops, privs) = Self.threeHops()
-        // destCoveredLen (168) is the hard inner cap; 200-byte inner is rejected.
+        // destCoveredLen (172) is the hard inner cap; 200-byte inner is rejected.
         let payload = Data((0..<SphinxLayer.destCoveredLen).map { UInt8($0 & 0xff) })
         XCTAssertNil(SphinxLayer.wrap(payload: Data(count: 200), path: hops))
         guard let wire = SphinxLayer.wrap(payload: payload, path: hops) else {

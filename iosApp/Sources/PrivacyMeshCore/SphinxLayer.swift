@@ -1,4 +1,5 @@
 import Foundation
+import Security
 
 /// Sphinx v2 wrap/peel. Constants and labels match Kotlin `SphinxLayer.kt`.
 enum SphinxLayer {
@@ -8,13 +9,13 @@ enum SphinxLayer {
     static let alphaLen = 32
     static let gammaLen = 16
     static let destLen = 16
-    /// dest(16) + gamma(16) + delay(1) + hopsFromExit(1) + nextPayloadTag(16)
-    static let blockLen = 50
-    static let betaLen = blockLen * (hops + 1) // 200
-    static let payloadLen = 200
+    /// dest(16) + gamma(16) + delay(1) + nextPayloadTag(16). No hopsFromExit.
+    static let blockLen = 49
+    static let betaLen = blockLen * (hops + 1) // 196
+    static let payloadLen = 204
     static let payloadTagLen = 16
-    static let innerLen = payloadLen - payloadTagLen // 184
-    static let destCoveredLen = innerLen - payloadTagLen // 168
+    static let innerLen = payloadLen - payloadTagLen // 188
+    static let destCoveredLen = innerLen - payloadTagLen // 172
     static let wireLen = alphaLen + betaLen + gammaLen + payloadLen // 448
     static let version = 2
 
@@ -28,8 +29,7 @@ enum SphinxLayer {
 
     private static let gammaOffset = destLen
     private static let delayOffset = destLen + gammaLen
-    private static let hopsFromExitOffset = delayOffset + 1
-    private static let nextTagOffset = hopsFromExitOffset + 1
+    private static let nextTagOffset = delayOffset + 1
     private static let alphaOffset = 0
     private static let betaOffset = alphaLen
     private static let gammaWireOffset = alphaLen + betaLen
@@ -56,7 +56,8 @@ enum SphinxLayer {
     struct PeelResult {
         var inner: Data
         var nextDest: Data
-        var hopsFromExit: Int
+        var isExit: Bool
+        var hopRecord: Data
         var payloadTag: Data
         var delayBucket: Int
         var replayTag: Data
@@ -164,7 +165,6 @@ enum SphinxLayer {
             let block = routingBlock(
                 hop: hopList[i],
                 nextGamma: gamma,
-                hopsFromExit: hops - i,
                 nextPayloadTag: nextPayloadTag
             )
             nextPayloadTag = Data(hopTag)
@@ -196,7 +196,7 @@ enum SphinxLayer {
         let dest = decryptedBeta.subdata(in: 0..<destLen)
         let nextGamma = decryptedBeta.subdata(in: gammaOffset..<delayOffset)
         let delay = Int(decryptedBeta[delayOffset])
-        let hopsFromExit = Int(decryptedBeta[hopsFromExitOffset])
+        let hopRecord = decryptedBeta.subdata(in: 0..<blockLen)
         let nextPayloadTag = decryptedBeta.subdata(in: nextTagOffset..<(nextTagOffset + payloadTagLen))
 
         let rest = decryptedBeta.subdata(in: blockLen..<betaLen)
@@ -214,13 +214,11 @@ enum SphinxLayer {
         if !Curve25519Helper.constantTimeEquals(Data(expectedTag), receivedTag) { return nil }
 
         let nextInner = ChaCha20.xor(key: keys.payload, nonce12: keys.nonce, data: Data(innerCt))
-        if hopsFromExit == 1 {
-            let destCovered = nextInner.prefix(destCoveredLen)
-            let destTag = nextInner.subdata(in: destCoveredLen..<innerLen)
-            let expectedDest = HkdfHelper.hmacSha256(key: keys.payloadMac, data: destCovered)
-                .prefix(payloadTagLen)
-            if !Curve25519Helper.constantTimeEquals(Data(expectedDest), destTag) { return nil }
-        }
+        let destCovered = nextInner.prefix(destCoveredLen)
+        let destTag = nextInner.subdata(in: destCoveredLen..<innerLen)
+        let expectedDest = HkdfHelper.hmacSha256(key: keys.payloadMac, data: destCovered)
+            .prefix(payloadTagLen)
+        let isExit = Curve25519Helper.constantTimeEquals(Data(expectedDest), destTag)
         var nextPayload = Data(count: payloadLen)
         nextPayload.replaceSubrange(0..<innerLen, with: nextInner)
         nextPayload.replaceSubrange(innerLen..<payloadLen, with: nextPayloadTag)
@@ -230,7 +228,8 @@ enum SphinxLayer {
         return PeelResult(
             inner: Data(nextInner),
             nextDest: dest,
-            hopsFromExit: hopsFromExit,
+            isExit: isExit,
+            hopRecord: hopRecord,
             payloadTag: nextPayloadTag,
             delayBucket: delay,
             replayTag: replayTag,
@@ -264,14 +263,54 @@ enum SphinxLayer {
     }
 
     static func remapHops(_ hopsIn: [MixHop], lastDest: Data) -> [MixHop] {
-        hopsIn.enumerated().map { i, hop in
-            let dest = i < hopsIn.count - 1 ? hopsIn[i + 1].destinationHash : lastDest
-            return MixHop(
-                publicKey: hop.publicKey,
-                destinationHash: dest.prefix(destLen),
-                delayBucket: hop.delayBucket
-            )
+    hopsIn.enumerated().map { i, hop in
+        let dest = i < hopsIn.count - 1 ? hopsIn[i + 1].destinationHash : lastDest
+        return MixHop(
+            publicKey: hop.publicKey,
+            destinationHash: dest.prefix(destLen),
+            delayBucket: hop.delayBucket
+        )
+    }
+    }
+
+    static let paddedFrameSizes: Set<Int> = [450, 514, 578]
+
+    static func padOutgoing(_ payload: Data) -> Data {
+    if isPaddedFrame(payload) { return payload }
+    guard payload.count == wireLen else { return payload }
+    let paddingLens = [0, 64, 128]
+    let paddingLen = paddingLens[Int.random(in: 0..<paddingLens.count)]
+    let totalLen = wireLen + paddingLen
+    var out = Data(count: 2 + totalLen)
+    out[0] = UInt8((totalLen >> 8) & 0xff)
+    out[1] = UInt8(totalLen & 0xff)
+    out.replaceSubrange(2..<(2 + wireLen), with: payload)
+    if paddingLen > 0 {
+        var pad = Data(count: paddingLen)
+        pad.withUnsafeMutableBytes { buf in
+            _ = SecRandomCopyBytes(kSecRandomDefault, paddingLen, buf.baseAddress!)
         }
+        out.replaceSubrange((2 + wireLen)..<(2 + totalLen), with: pad)
+    }
+    return out
+    }
+
+    static func unpadIncoming(_ frame: Data) -> Data {
+    extractSphinx(frame) ?? frame
+    }
+
+    static func extractSphinx(_ frame: Data) -> Data? {
+    if frame.count == wireLen { return frame }
+    guard isPaddedFrame(frame) else { return nil }
+    return frame.subdata(in: 2..<(2 + wireLen))
+    }
+
+    static func isPaddedFrame(_ frame: Data) -> Bool {
+    guard paddedFrameSizes.contains(frame.count), frame.count >= 2 + wireLen else { return false }
+    let totalLen = (Int(frame[0]) << 8) | Int(frame[1])
+    guard totalLen + 2 == frame.count else { return false }
+    let paddingLen = totalLen - wireLen
+    return paddingLen == 0 || paddingLen == 64 || paddingLen == 128
     }
 
     private static func padPayload(_ inner: Data) -> Data? {
@@ -284,14 +323,12 @@ enum SphinxLayer {
     private static func routingBlock(
         hop: MixHop,
         nextGamma: Data,
-        hopsFromExit: Int,
         nextPayloadTag: Data
     ) -> Data {
         var block = Data(count: blockLen)
         block.replaceSubrange(0..<destLen, with: hop.destinationHash.prefix(destLen))
         block.replaceSubrange(gammaOffset..<(gammaOffset + gammaLen), with: nextGamma.prefix(gammaLen))
         block[delayOffset] = UInt8(max(0, min(255, hop.delayBucket)))
-        block[hopsFromExitOffset] = UInt8(max(0, min(255, hopsFromExit)))
         block.replaceSubrange(nextTagOffset..<(nextTagOffset + payloadTagLen), with: nextPayloadTag.prefix(payloadTagLen))
         return block
     }

@@ -21,10 +21,12 @@ import kotlinx.coroutines.launch
 
 /**
  * Sends a 3-hop Sphinx loop-to-self probe every [INTERVAL_MS] while MAX_PRIVACY
- * is active. Inner payload is a fixed-size nonce + timestamp + hop mesh ids;
- * local delivery of that payload is the ACK. ACK authenticity is the nonce:
- * only nonces registered at send time are accepted, and RTT is computed from
- * the local [ProbeRecord], never the wire timestamp.
+ * is active. Inner payload is a 16-byte nonce only — hop mesh ids and the
+ * send timestamp stay in the local [ProbeRecord], so the exit mix never
+ * learns the path. ACK authenticity is the nonce: only nonces registered at
+ * send time are accepted, and RTT is computed from the local record.
+ * Each hop uses [RoutingProfile.sampleDelayBucket] so probes are not a
+ * zero-delay timing oracle.
  */
 @Singleton
 class LoopProbeDispatcher @Inject constructor(
@@ -42,6 +44,7 @@ class LoopProbeDispatcher @Inject constructor(
     fun stop() {
         timeoutScope.cancel()
         timeoutScope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
+        loopProbes.clearAll()
     }
 
     suspend fun runForever() {
@@ -79,12 +82,12 @@ class LoopProbeDispatcher @Inject constructor(
             val selected = (path as AppResult.Success).value.hops
             if (selected.size < SphinxLayer.HOPS) return
             val hops = selected.take(SphinxLayer.HOPS)
-            val encoded = encode(hops.map { it.peer.meshId })
+            val encoded = encode()
             val mixHops = hops.map { hop ->
                 SphinxLayer.MixHop(
                     publicKey = hop.peer.mixPublicKey,
                     destinationHash = hop.peer.meshId.copyOf(SphinxLayer.DEST_LEN),
-                    delayBucket = 0,
+                    delayBucket = RoutingProfile.MAX_PRIVACY.sampleDelayBucket(),
                 )
             }
             val dests = DraftQueue.sphinxHopDestinations(mixHops.map { it.destinationHash }, ourMeshId)
@@ -118,18 +121,10 @@ class LoopProbeDispatcher @Inject constructor(
         loopProbes.record(LoopProbeResult(peerId = peerId.copyOf(), rttMs = 0L, failed = true))
     }
 
-    internal fun encode(hopMeshIds: List<ByteArray>): EncodedProbe {
-        val out = ByteArray(HEADER_LEN + SphinxLayer.HOPS * SphinxLayer.DEST_LEN)
-        out[0] = MAGIC_0
-        out[1] = MAGIC_1
+    internal fun encode(): EncodedProbe {
         val nonce = ByteArray(NONCE_LEN)
         rng.nextBytes(nonce)
-        nonce.copyInto(out, NONCE_OFFSET)
-        writeLongBe(out, TIMESTAMP_OFFSET, System.currentTimeMillis())
-        hopMeshIds.take(SphinxLayer.HOPS).forEachIndexed { i, id ->
-            id.copyOf(SphinxLayer.DEST_LEN).copyInto(out, HEADER_LEN + i * SphinxLayer.DEST_LEN)
-        }
-        return EncodedProbe(inner = out, nonce = nonce)
+        return EncodedProbe(inner = nonce.copyOf(), nonce = nonce)
     }
 
     internal data class EncodedProbe(
@@ -144,12 +139,10 @@ class LoopProbeDispatcher @Inject constructor(
         val MAGIC_0: Byte = 0x4C
         val MAGIC_1: Byte = 0x50
         const val NONCE_LEN = 16
-        const val NONCE_OFFSET = 2
-        const val TIMESTAMP_OFFSET = NONCE_OFFSET + NONCE_LEN
-        const val HEADER_LEN = TIMESTAMP_OFFSET + 8
+        const val NONCE_OFFSET = 0
+        const val HEADER_LEN = NONCE_LEN
 
-        fun isProbe(payload: ByteArray): Boolean =
-            payload.size >= HEADER_LEN && payload[0] == MAGIC_0 && payload[1] == MAGIC_1
+        fun isProbe(payload: ByteArray): Boolean = payload.size >= NONCE_LEN
 
         /**
          * ACK path used by [com.privacymesh.core.network.InboundPacketHandler].

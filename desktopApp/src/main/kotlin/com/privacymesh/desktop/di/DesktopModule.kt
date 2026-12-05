@@ -75,7 +75,7 @@ object DesktopModule {
         single { TorBearerManager() }
         single { BearerManager(listOf(get<TcpBearerManager>(), get<TorBearerManager>())) }
         single { InboundPacketHandler(get(), get(), get(), get(), get(), get()) }
-        single { CoverTrafficEmitter(get(), get(), get()) }
+        single { CoverTrafficEmitter(get(), get(), get(), get()) }
         single<BootstrapClient?> { null } // disabled by default; set serverHost to enable
         single { DesktopDaemon(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
         single {

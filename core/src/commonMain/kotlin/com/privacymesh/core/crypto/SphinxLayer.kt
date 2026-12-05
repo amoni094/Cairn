@@ -53,13 +53,19 @@ class SphinxLayer @Inject constructor(
         val delayBucket: Int,
         val packet: SphinxPacket,
         val replayTag: ByteArray,
-        /** Remaining Sphinx hops including this one; 1 means this node is the exit mix. */
-        val hopsFromExit: Int,
+        /**
+         * True iff the dest-MAC over the peeled inner verified. Relays see a
+         * mismatch and forward the remaining onion; the exit mix forwards inner.
+         * Position-in-path is never written on the wire.
+         */
+        val isExit: Boolean,
         /**
          * Payload EtM tag the next hop must verify. Also written at
          * [INNER_LEN] of [packet].payload so encode() forwards it.
          */
         val nextPayloadTag: ByteArray,
+        /** Decrypted routing block ([BLOCK_LEN]); tests assert no position field. */
+        val hopRecord: ByteArray,
     )
 
     /** Build a 3-hop Sphinx packet around [innerPayload]. */
@@ -173,7 +179,6 @@ class SphinxLayer @Inject constructor(
                     val block = routingBlock(
                         hops[i],
                         gamma,
-                        hopsFromExit = HOPS - i,
                         nextPayloadTag = nextPayloadTag,
                     )
                     hopTag.copyInto(nextPayloadTag)
@@ -222,7 +227,7 @@ class SphinxLayer @Inject constructor(
             val dest = decryptedBeta.copyOfRange(0, DEST_LEN)
             val nextGamma = decryptedBeta.copyOfRange(GAMMA_OFFSET, DELAY_OFFSET)
             val delay = decryptedBeta[DELAY_OFFSET].toInt() and 0xFF
-            val hopsFromExit = decryptedBeta[HOPS_FROM_EXIT_OFFSET].toInt() and 0xFF
+            val hopRecord = decryptedBeta.copyOfRange(0, BLOCK_LEN)
             val nextPayloadTag = decryptedBeta.copyOfRange(
                 NEXT_TAG_OFFSET,
                 NEXT_TAG_OFFSET + PAYLOAD_TAG_LEN,
@@ -253,23 +258,16 @@ class SphinxLayer @Inject constructor(
             }
             val nextInner = ChaCha20.xor(keys.payload, keys.nonce, innerCt)
             innerCt.fill(0)
-            if (hopsFromExit == 1) {
-                val destCovered = nextInner.copyOf(DEST_COVERED_LEN)
-                val destTag = nextInner.copyOfRange(DEST_COVERED_LEN, INNER_LEN)
-                val expectedDest = HkdfSha256.hmacSha256(keys.payloadMac, destCovered)
-                    .copyOf(PAYLOAD_TAG_LEN)
-                try {
-                    if (!expectedDest.constantTimeEquals(destTag)) {
-                        nextInner.fill(0)
-                        destCovered.fill(0)
-                        destTag.fill(0)
-                        return AppResult.Failure("Sphinx payload MAC mismatch")
-                    }
-                } finally {
-                    expectedDest.fill(0)
-                    destCovered.fill(0)
-                    destTag.fill(0)
-                }
+            val destCovered = nextInner.copyOf(DEST_COVERED_LEN)
+            val destTag = nextInner.copyOfRange(DEST_COVERED_LEN, INNER_LEN)
+            val expectedDest = HkdfSha256.hmacSha256(keys.payloadMac, destCovered)
+                .copyOf(PAYLOAD_TAG_LEN)
+            val isExit = try {
+                expectedDest.constantTimeEquals(destTag)
+            } finally {
+                expectedDest.fill(0)
+                destCovered.fill(0)
+                destTag.fill(0)
             }
             val nextPayload = ByteArray(PAYLOAD_LEN)
             nextInner.copyInto(nextPayload)
@@ -282,8 +280,9 @@ class SphinxLayer @Inject constructor(
                     delayBucket = delay,
                     packet = SphinxPacket(nextAlpha, nextBeta, nextGamma, nextPayload),
                     replayTag = replayTag,
-                    hopsFromExit = hopsFromExit,
+                    isExit = isExit,
                     nextPayloadTag = nextPayloadTag,
+                    hopRecord = hopRecord,
                 ),
             )
         } finally {
@@ -350,14 +349,12 @@ class SphinxLayer @Inject constructor(
     private fun routingBlock(
         hop: MixHop,
         nextGamma: ByteArray,
-        hopsFromExit: Int,
         nextPayloadTag: ByteArray,
     ): ByteArray {
         val block = ByteArray(BLOCK_LEN)
         hop.destinationHash.copyInto(block, 0, 0, DEST_LEN)
         nextGamma.copyInto(block, GAMMA_OFFSET, 0, GAMMA_LEN)
         block[DELAY_OFFSET] = hop.delayBucket.coerceIn(0, 255).toByte()
-        block[HOPS_FROM_EXIT_OFFSET] = hopsFromExit.coerceIn(0, 255).toByte()
         nextPayloadTag.copyInto(block, NEXT_TAG_OFFSET, 0, PAYLOAD_TAG_LEN)
         return block
     }
@@ -407,15 +404,22 @@ class SphinxLayer @Inject constructor(
         const val ALPHA_LEN = 32
         const val GAMMA_LEN = 16
         const val DEST_LEN = 16
-        /** dest(16) + gamma(16) + delay(1) + hopsFromExit(1) + nextPayloadTag(16). */
-        const val BLOCK_LEN = 50
+        /** dest(16) + gamma(16) + delay(1) + nextPayloadTag(16). No hopsFromExit. */
+        const val BLOCK_LEN = 49
         const val BETA_LEN = BLOCK_LEN * (HOPS + 1)
-        /** Shrunk by 8 vs historical 208 so WIRE_LEN stays 448 after BLOCK_LEN +2. */
-        const val PAYLOAD_LEN = 200
+        /** Grown by 4 vs 200 so WIRE_LEN stays 448 after BLOCK_LEN -1 (beta -4). */
+        const val PAYLOAD_LEN = 204
         const val PAYLOAD_TAG_LEN = 16
         const val INNER_LEN = PAYLOAD_LEN - PAYLOAD_TAG_LEN
         const val DEST_COVERED_LEN = INNER_LEN - PAYLOAD_TAG_LEN
         const val WIRE_LEN = ALPHA_LEN + BETA_LEN + GAMMA_LEN + PAYLOAD_LEN
+        /** u16 big-endian length prefix on the outer bearer frame. */
+        const val FRAME_LEN_PREFIX = 2
+        /** Random padding bucket lengths (bytes) appended after the Sphinx blob. */
+        val PADDING_LENS: IntArray = intArrayOf(0, 64, 128)
+        /** Outer frame sizes: 2 + 448 + {0,64,128} = 450 / 514 / 578. */
+        val PADDED_FRAME_SIZES: IntArray = intArrayOf(450, 514, 578)
+        const val MAX_PADDED_FRAME = 578
         const val VERSION = 2
         const val WIRE_VERSION_LABEL = "sphinx-v2"
         const val LABEL_ENC = "sphinx-v2-enc"
@@ -427,11 +431,57 @@ class SphinxLayer @Inject constructor(
         const val LABEL_REPLAY = "sphinx-v2-replay"
         private const val GAMMA_OFFSET = DEST_LEN
         private const val DELAY_OFFSET = DEST_LEN + GAMMA_LEN
-        private const val HOPS_FROM_EXIT_OFFSET = DELAY_OFFSET + 1
-        private const val NEXT_TAG_OFFSET = HOPS_FROM_EXIT_OFFSET + 1
+        private const val NEXT_TAG_OFFSET = DELAY_OFFSET + 1
         private const val ALPHA_OFFSET = 0
         private const val BETA_OFFSET = ALPHA_LEN
         private const val GAMMA_WIRE_OFFSET = ALPHA_LEN + BETA_LEN
         private const val PAYLOAD_OFFSET = ALPHA_LEN + BETA_LEN + GAMMA_LEN
+
+        /**
+         * Wrap a [WIRE_LEN] Sphinx blob in an outer length-prefixed frame with a
+         * random size bucket. Non-Sphinx payloads (announces) pass through.
+         * Already-framed packets are not wrapped again.
+         */
+        fun padOutgoing(payload: ByteArray, rng: SecureRandom = SecureRandom()): ByteArray =
+            padOutgoing(payload, PADDING_LENS[rng.nextInt(PADDING_LENS.size)], rng)
+
+        fun padOutgoing(payload: ByteArray, paddingLen: Int, rng: SecureRandom): ByteArray {
+            if (isPaddedFrame(payload)) return payload
+            if (payload.size != WIRE_LEN) return payload
+            require(paddingLen == 0 || paddingLen == 64 || paddingLen == 128) {
+                "paddingLen must be 0, 64, or 128"
+            }
+            val totalLen = WIRE_LEN + paddingLen
+            val out = ByteArray(FRAME_LEN_PREFIX + totalLen)
+            out[0] = (totalLen ushr 8).toByte()
+            out[1] = totalLen.toByte()
+            payload.copyInto(out, FRAME_LEN_PREFIX)
+            if (paddingLen > 0) {
+                val pad = ByteArray(paddingLen)
+                rng.nextBytes(pad)
+                pad.copyInto(out, FRAME_LEN_PREFIX + WIRE_LEN)
+                pad.fill(0)
+            }
+            return out
+        }
+
+        /** Extract inner Sphinx, or return [frame] unchanged for non-onion payloads. */
+        fun unpadIncoming(frame: ByteArray): ByteArray = extractSphinx(frame) ?: frame
+
+        /** [WIRE_LEN] Sphinx from a padded frame, a bare Sphinx blob, or null. */
+        fun extractSphinx(frame: ByteArray): ByteArray? {
+            if (frame.size == WIRE_LEN) return frame
+            if (!isPaddedFrame(frame)) return null
+            return frame.copyOfRange(FRAME_LEN_PREFIX, FRAME_LEN_PREFIX + WIRE_LEN)
+        }
+
+        fun isPaddedFrame(frame: ByteArray): Boolean {
+            if (frame.size != 450 && frame.size != 514 && frame.size != 578) return false
+            if (frame.size < FRAME_LEN_PREFIX + WIRE_LEN) return false
+            val totalLen = ((frame[0].toInt() and 0xff) shl 8) or (frame[1].toInt() and 0xff)
+            if (totalLen + FRAME_LEN_PREFIX != frame.size) return false
+            val paddingLen = totalLen - WIRE_LEN
+            return paddingLen == 0 || paddingLen == 64 || paddingLen == 128
+        }
     }
 }

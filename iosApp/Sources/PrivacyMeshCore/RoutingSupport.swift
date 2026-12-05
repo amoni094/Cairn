@@ -36,8 +36,8 @@ enum RoutingProfile: String, CaseIterable, Identifiable {
     var mixHops: Int? { self == .maxPrivacy ? 3 : nil }
     var loopixMu: Double { self == .maxPrivacy ? 0.2 : 0.0 }
 
-    /// MAX_PRIVACY MTU = DEST_COVERED_LEN (168) - MeshTunnelFrame.headerSize (8) = 160
-    var tunMtu: Int { self == .maxPrivacy ? 160 : 1500 }
+    /// MAX_PRIVACY MTU = DEST_COVERED_LEN (172) - MeshTunnelFrame.headerSize (8) = 164
+    var tunMtu: Int { self == .maxPrivacy ? 164 : 1500 }
 
     func sampleDelayBucket() -> Int {
         if loopixMu <= 0 { return 0 }
@@ -182,6 +182,12 @@ enum IdentityStore {
         return seed
     }
 
+    /// Identity rotation breaks linkability to past announces but does not unlink
+    /// old announces already recorded by passive observers.
+    static func rotateIdentity() {
+        Keychain.delete(seedKey)
+    }
+
     /// SHA-512(seed)[0:32] then RFC clamp — matches IdentityDerivation.x25519Private.
     static func x25519Private(fromSeed seed: Data) -> Data {
         let hashed = SHA512.hash(data: seed)
@@ -215,5 +221,13 @@ enum Keychain {
         add[kSecValueData as String] = value
         add[kSecAttrAccessible as String] = kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly
         SecItemAdd(add as CFDictionary, nil)
+    }
+
+    static func delete(_ key: String) {
+        let query: [String: Any] = [
+            kSecClass as String: kSecClassGenericPassword,
+            kSecAttrAccount as String: key,
+        ]
+        SecItemDelete(query as CFDictionary)
     }
 }

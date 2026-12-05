@@ -12,9 +12,8 @@ final class LoopProbeTracker {
     static let magic0: UInt8 = 0x4C
     static let magic1: UInt8 = 0x50
     static let nonceLen = 16
-    static let nonceOffset = 2
-    static let timestampOffset = nonceOffset + nonceLen
-    static let headerLen = timestampOffset + 8
+    static let nonceOffset = 0
+    static let headerLen = nonceLen
 
     struct ProbeRecord {
         var sentAtMs: Int64
@@ -33,7 +32,7 @@ final class LoopProbeTracker {
     private var pendingOrder: [String] = []
 
     static func isProbe(_ payload: Data) -> Bool {
-        payload.count >= headerLen && payload[0] == magic0 && payload[1] == magic1
+        payload.count >= nonceLen
     }
 
     func hasPendingNonce(_ nonce: Data) -> Bool {
@@ -60,9 +59,7 @@ final class LoopProbeTracker {
 
     @discardableResult
     func recordAck(_ payload: Data) -> Bool {
-        guard Self.isProbe(payload) else { return false }
-        let hopsEnd = Self.headerLen + SphinxLayer.hops * SphinxLayer.destLen
-        guard payload.count >= hopsEnd else { return false }
+        guard payload.count >= Self.nonceLen else { return false }
         let nonce = payload.subdata(in: Self.nonceOffset..<(Self.nonceOffset + Self.nonceLen))
         lock.lock()
         let rec = pending.removeValue(forKey: hex(nonce))
@@ -137,21 +134,18 @@ final class LoopProbeTracker {
         return sorted[min(max(idx, 0), sorted.count - 1)]
     }
 
-    static func encode(hopMeshIds: [Data]) -> (inner: Data, nonce: Data) {
-        var out = Data(count: headerLen + SphinxLayer.hops * SphinxLayer.destLen)
-        out[0] = magic0
-        out[1] = magic1
+    func clearAll() {
+        lock.lock(); defer { lock.unlock() }
+        pending.removeAll()
+        pendingOrder.removeAll()
+    }
+
+    static func encode() -> (inner: Data, nonce: Data) {
         var nonce = Data(count: nonceLen)
         nonce.withUnsafeMutableBytes { buf in
             _ = SecRandomCopyBytes(kSecRandomDefault, nonceLen, buf.baseAddress!)
         }
-        out.replaceSubrange(nonceOffset..<(nonceOffset + nonceLen), with: nonce)
-        writeLongBe(&out, timestampOffset, nowMs())
-        for (i, id) in hopMeshIds.prefix(SphinxLayer.hops).enumerated() {
-            let off = headerLen + i * SphinxLayer.destLen
-            out.replaceSubrange(off..<(off + SphinxLayer.destLen), with: id.prefix(SphinxLayer.destLen))
-        }
-        return (out, nonce)
+        return (nonce, nonce)
     }
 
     private func hex(_ id: Data) -> String {

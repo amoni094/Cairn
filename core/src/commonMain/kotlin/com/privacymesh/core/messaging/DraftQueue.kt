@@ -66,7 +66,9 @@ class DraftQueue @Inject constructor(
             messages.deleteOlderThan(System.currentTimeMillis() - TTL_MS)
             messages.listQueued()
         }
+        val coverOn = preferences.profile().usesCoverTraffic
         for (row in queued) {
+            if (coverOn && row.routingProfile == RoutingProfile.MAX_PRIVACY) continue
             val conversation = conversations.get(row.conversationId) ?: continue
             trySend(row.id, row.routingProfile, row.content, conversation.peerMeshId)
         }
@@ -108,7 +110,11 @@ class DraftQueue @Inject constructor(
             is AppResult.Failure -> pending
             is AppResult.Success -> {
                 val send = pending.value
-                trySend(send.id, send.profile, send.wire, send.destinationMeshId)
+                val slotCover = send.profile == RoutingProfile.MAX_PRIVACY &&
+                    preferences.profile().usesCoverTraffic
+                if (!slotCover) {
+                    trySend(send.id, send.profile, send.wire, send.destinationMeshId)
+                }
                 AppResult.Success(send.id)
             }
         }
@@ -137,6 +143,43 @@ class DraftQueue @Inject constructor(
         }
     }
 
+    /**
+     * Next MAX_PRIVACY queued inner, or null. Does not claim the row.
+     */
+    suspend fun peekNext(): ByteArray? = mutex.withLock {
+        messages.listQueued().firstOrNull {
+            it.routingProfile == RoutingProfile.MAX_PRIVACY && it.id !in inFlight
+        }?.content
+    }
+
+    /**
+     * Cover-slot send: wrap and send one queued MAX_PRIVACY draft. Returns the
+     * on-wire Sphinx blob, or null if nothing was ready.
+     */
+    suspend fun sendNextSlotted(): ByteArray? = withContext(Dispatchers.IO) {
+        val claimed = mutex.withLock {
+            messages.listQueued().firstOrNull {
+                it.routingProfile == RoutingProfile.MAX_PRIVACY && it.id !in inFlight
+            }?.also { inFlight.add(it.id) }
+        } ?: return@withContext null
+        val conversation = conversations.get(claimed.conversationId)
+        if (conversation == null) {
+            mutex.withLock { inFlight.remove(claimed.id) }
+            return@withContext null
+        }
+        val wire = try {
+            wrapMaxPrivacy(claimed.id, claimed.content, conversation.peerMeshId)
+        } catch (_: Throwable) {
+            null
+        }
+        mutex.withLock {
+            inFlight.remove(claimed.id)
+            if (wire != null) messages.mark(claimed.id, MessageRepository.STATUS_SENT)
+            else messages.mark(claimed.id, MessageRepository.STATUS_QUEUED)
+        }
+        wire
+    }
+
     private suspend fun sendDirect(
         @Suppress("UNUSED_PARAMETER") profile: RoutingProfile,
         wire: ByteArray,
@@ -153,6 +196,11 @@ class DraftQueue @Inject constructor(
     }
 
     private suspend fun sendMaxPrivacy(id: Long, wire: ByteArray, destinationMeshId: ByteArray): String {
+        return wrapMaxPrivacy(id, wire, destinationMeshId)?.let { MessageRepository.STATUS_SENT }
+            ?: MessageRepository.STATUS_QUEUED
+    }
+
+    private suspend fun wrapMaxPrivacy(id: Long, wire: ByteArray, destinationMeshId: ByteArray): ByteArray? {
         val candidates = tracker.mixSet().map { peer ->
             PathSelector.CandidateHop(
                 peer = peer,
@@ -171,14 +219,14 @@ class DraftQueue @Inject constructor(
             destinationMeshId = destinationMeshId,
             messageId = id,
         )
-        when (path) {
-            is AppResult.Failure -> return MessageRepository.STATUS_QUEUED
+        return when (path) {
+            is AppResult.Failure -> null
             is AppResult.Success -> {
                 val selectedHops = when {
                     path.value.hops.size > SphinxLayer.HOPS -> path.value.hops.take(SphinxLayer.HOPS)
                     path.value.hops.size < SphinxLayer.HOPS -> {
                         SecureLog.w(TAG, "insufficient hops; dropping")
-                        return MessageRepository.STATUS_FAILED
+                        return null
                     }
                     else -> path.value.hops
                 }
@@ -192,17 +240,16 @@ class DraftQueue @Inject constructor(
                         delayBucket = RoutingProfile.MAX_PRIVACY.sampleDelayBucket(),
                     )
                 }
-                return when (val pkt = sphinx.wrap(routedHops, wire)) {
+                when (val pkt = sphinx.wrap(routedHops, wire)) {
                     is AppResult.Success -> {
-                        val sendResult = reticulum.send(firstHopDest, sphinx.encode(pkt.value))
-                        if (sendResult is AppResult.Success) {
-                            MessageRepository.STATUS_SENT
-                        } else {
+                        val encoded = sphinx.encode(pkt.value)
+                        val sendResult = reticulum.send(firstHopDest, encoded)
+                        if (sendResult is AppResult.Success) encoded else {
                             SecureLog.w(TAG, "reticulum.send failed")
-                            MessageRepository.STATUS_QUEUED
+                            null
                         }
                     }
-                    is AppResult.Failure -> MessageRepository.STATUS_QUEUED
+                    is AppResult.Failure -> null
                 }
             }
         }

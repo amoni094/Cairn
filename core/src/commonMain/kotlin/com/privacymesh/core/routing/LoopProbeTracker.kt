@@ -97,9 +97,7 @@ class LoopProbeTracker @Inject constructor() {
      * @return true if a success sample was recorded
      */
     fun recordAck(payload: ByteArray): Boolean {
-        if (!LoopProbeDispatcher.isProbe(payload)) return false
-        val hopsEnd = LoopProbeDispatcher.HEADER_LEN + SphinxLayer.HOPS * SphinxLayer.DEST_LEN
-        if (payload.size < hopsEnd) return false
+        if (payload.size < LoopProbeDispatcher.NONCE_LEN) return false
         val nonce = payload.copyOfRange(
             LoopProbeDispatcher.NONCE_OFFSET,
             LoopProbeDispatcher.NONCE_OFFSET + LoopProbeDispatcher.NONCE_LEN,
@@ -127,6 +125,11 @@ class LoopProbeTracker @Inject constructor() {
         if (nonce.size != LoopProbeDispatcher.NONCE_LEN) return
         val rec = synchronized(pending) { pending.remove(hex(nonce)) } ?: return
         recordTimeout(rec.hopMeshIds)
+    }
+
+    /** Drop pending probes (daemon stop). Samples stay so PathSelector can use them. */
+    fun clearAll() {
+        synchronized(pending) { pending.clear() }
     }
 
     fun expireStale(nowMs: Long = System.currentTimeMillis()) {

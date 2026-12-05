@@ -69,8 +69,24 @@ final class MeshDaemon {
         running = false
         coverTimer?.cancel(); coverTimer = nil
         probeTimer?.cancel(); probeTimer = nil
+        probes.clearAll()
         ble.stop()
         wifi.stop()
+    }
+
+    /// Identity rotation breaks linkability to past announces but does not unlink
+    /// old announces already recorded by passive observers.
+    func rotateIdentity() {
+        IdentityStore.rotateIdentity()
+        identitySeed = IdentityStore.loadOrCreateSeed()
+        x25519Private = IdentityStore.x25519Private(fromSeed: identitySeed)
+        mixPrivate = Curve25519Helper.generatePrivate()
+        mixPublic = Curve25519Helper.publicFromPrivate(mixPrivate)
+        if let sk = try? Curve25519.Signing.PrivateKey(rawRepresentation: identitySeed) {
+            signingKey = sk
+            meshId = Curve25519Helper.meshId(ed25519Public: sk.publicKey.rawRepresentation)
+        }
+        if running { emitAnnounce() }
     }
 
     /// TUN IPv4 datagram → mesh.
@@ -109,7 +125,8 @@ final class MeshDaemon {
     }
 
     private func handleInbound(_ raw: Data, rf: Bool) {
-        if raw.count != SphinxLayer.wireLen {
+        let onion = SphinxLayer.extractSphinx(raw)
+        if onion == nil {
             if let peer = announce.parse(raw, isRfBearer: rf) {
                 tracker.upsert(PeerInfo(
                     meshId: peer.meshId,
@@ -123,18 +140,19 @@ final class MeshDaemon {
             deliverInner(raw)
             return
         }
-        guard let tag = SphinxLayer.replayTag(nodePrivate: mixPrivate, alpha: SphinxLayer.decode(raw)?.alpha ?? Data()) else {
+        guard let onion else { return }
+        guard let tag = SphinxLayer.replayTag(nodePrivate: mixPrivate, alpha: SphinxLayer.decode(onion)?.alpha ?? Data()) else {
             return
         }
         if replay.seen(tag) { return }
-        guard let peeled = SphinxLayer.peel(packet: raw, privateKey: mixPrivate) else { return }
+        guard let peeled = SphinxLayer.peel(packet: onion, privateKey: mixPrivate) else { return }
         if replay.checkAndRemember(peeled.replayTag) { return }
         let delay = profile.delayMsForBucket(peeled.delayBucket)
         let work = {
             guard self.running else { return }
             if Curve25519Helper.constantTimeEquals(peeled.nextDest, self.meshId) {
                 self.deliverInner(peeled.inner)
-            } else if peeled.hopsFromExit <= 1 {
+            } else if peeled.isExit {
                 self.sendOnBearers(peeled.inner)
             } else {
                 self.sendOnBearers(SphinxLayer.encode(peeled.packet))
@@ -170,13 +188,14 @@ final class MeshDaemon {
     }
 
     private func sendOnBearers(_ packet: Data, firstHopOnly: Bool = false) {
+        let framed = SphinxLayer.padOutgoing(packet)
         if firstHopOnly {
-            if ble.canSend { _ = ble.send(packet); return }
-            _ = wifi.send(packet)
+            if ble.canSend { _ = ble.send(framed); return }
+            _ = wifi.send(framed)
             return
         }
-        var sent = ble.send(packet)
-        sent = wifi.send(packet) || sent
+        var sent = ble.send(framed)
+        sent = wifi.send(framed) || sent
         _ = sent
     }
 
@@ -227,7 +246,7 @@ final class MeshDaemon {
         let chosen = PathSelector.select(mixes: mixes, profile: profile) ?? []
         guard chosen.count == SphinxLayer.hops else { return }
         let hops = chosen.map {
-            SphinxLayer.MixHop(publicKey: $0.mixPublicKey, destinationHash: $0.meshId)
+            SphinxLayer.MixHop(publicKey: $0.mixPublicKey, destinationHash: $0.meshId, delayBucket: profile.sampleDelayBucket())
         }
         let last = chosen.last!.meshId
         let routed = SphinxLayer.remapHops(hops, lastDest: last)
@@ -253,9 +272,9 @@ final class MeshDaemon {
         probes.expireStale()
         guard running, profile == .maxPrivacy else { return }
         guard let mixes = PathSelector.select(mixes: tracker.mixSet(), profile: profile), mixes.count == SphinxLayer.hops else { return }
-        let encoded = LoopProbeTracker.encode(hopMeshIds: mixes.map { $0.meshId })
+        let encoded = LoopProbeTracker.encode()
         let hops = mixes.map {
-            SphinxLayer.MixHop(publicKey: $0.mixPublicKey, destinationHash: $0.meshId)
+            SphinxLayer.MixHop(publicKey: $0.mixPublicKey, destinationHash: $0.meshId, delayBucket: profile.sampleDelayBucket())
         }
         let routed = SphinxLayer.remapHops(hops, lastDest: meshId)
         guard let wire = SphinxLayer.wrap(payload: encoded.inner, path: routed) else { return }
