@@ -85,22 +85,16 @@ class DraftQueue @Inject constructor(
                     ?: return@withLock AppResult.Failure("Conversation not found")
                 val peerPublicKey = conversation.peerX25519PublicKey
                     ?: return@withLock AppResult.Failure("Peer X25519 public key unknown; cannot seal envelope")
-                val senderPrivate = keys.identityX25519Private().getOrNull()
-                    ?: return@withLock AppResult.Failure("Local X25519 private key unavailable")
-                try {
-                    when (val sealed = envelope.seal(peerPublicKey, senderPrivate, draft.plaintext)) {
-                        is AppResult.Failure -> sealed
-                        is AppResult.Success -> {
-                            val wire = envelope.encode(sealed.value)
-                            val id = messages.insertOutbound(draft.conversationId, wire, meshId, profile)
-                            conversations.touch(draft.conversationId, draft.profileOverride)
-                            AppResult.Success(
-                                PendingSend(id, profile, wire, conversation.peerMeshId.copyOf()),
-                            )
-                        }
+                when (val sealed = envelope.sealV2(peerPublicKey, draft.plaintext)) {
+                    is AppResult.Failure -> sealed
+                    is AppResult.Success -> {
+                        val wire = envelope.encode(sealed.value)
+                        val id = messages.insertOutbound(draft.conversationId, wire, meshId, profile)
+                        conversations.touch(draft.conversationId, draft.profileOverride)
+                        AppResult.Success(
+                            PendingSend(id, profile, wire, conversation.peerMeshId.copyOf()),
+                        )
                     }
-                } finally {
-                    senderPrivate.fill(0)
                 }
             } finally {
                 meshId.fill(0)

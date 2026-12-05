@@ -47,6 +47,16 @@ internal object HkdfSha256 {
         }
     }
 
+    /** Extract-then-expand with raw [info] bytes. Default output is 32 bytes. */
+    fun derive(ikm: ByteArray, info: ByteArray, length: Int = 32, salt: ByteArray = ByteArray(0)): ByteArray {
+        val prk = extract(salt, ikm)
+        return try {
+            expand(prk, info, length)
+        } finally {
+            prk.fill(0)
+        }
+    }
+
     /** Extract-then-expand with a US-ASCII [info] label. Default output is 32 bytes. */
     fun derive(ikm: ByteArray, info: String, length: Int = 32, salt: ByteArray = ByteArray(0)): ByteArray {
         val prk = extract(salt, ikm)

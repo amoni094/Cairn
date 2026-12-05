@@ -2,6 +2,7 @@ package com.privacymesh.core.crypto
 
 import com.privacymesh.core.util.AppResult
 import kotlin.test.Test
+import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
 /**
@@ -34,5 +35,36 @@ class SphinxWrapPeel {
         }
 
         assertTrue(lastPayload.copyOf(plaintext.size).contentEquals(plaintext))
+    }
+
+    @Test
+    fun `corrupt payload is rejected by payload MAC at last hop`() {
+        val layer = SphinxLayer()
+        val privs = List(SphinxLayer.HOPS) { Curve25519.generatePrivate() }
+        val hops = privs.mapIndexed { index, priv ->
+            SphinxLayer.MixHop(
+                publicKey = Curve25519.publicFromPrivate(priv),
+                destinationHash = ByteArray(SphinxLayer.DEST_LEN) { (index + 1).toByte() },
+                delayBucket = index,
+            )
+        }
+        val plaintext = "inner sphinx payload".encodeToByteArray()
+        val wrapped = layer.wrap(hops, plaintext)
+        assertTrue(wrapped is AppResult.Success)
+        var packet = (wrapped as AppResult.Success).value
+        for (idx in 0 until privs.lastIndex) {
+            val peeled = layer.processHop(privs[idx], packet)
+            assertTrue(peeled is AppResult.Success, "peel failed at hop $idx: $peeled")
+            packet = (peeled as AppResult.Success).value.packet
+        }
+        val corrupted = packet.payload.copyOf()
+        corrupted[0] = (corrupted[0].toInt() xor 0x01).toByte()
+        val bad = packet.copy(payload = corrupted)
+        val last = layer.processHop(privs.last(), bad)
+        assertTrue(last is AppResult.Failure, "last hop accepted bitflipped payload: $last")
+        assertEquals(
+            "Sphinx payload MAC mismatch",
+            (last as AppResult.Failure).message,
+        )
     }
 }

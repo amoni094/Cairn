@@ -81,7 +81,7 @@ data class TunPacket(
                     (raw[OFFSET_FLAGS_FRAGMENT + 1].toInt() and BYTE_MASK)
             val moreFragments = (flagsAndOffset shr 13) and 0x1 != 0
             val fragmentOffset = flagsAndOffset and 0x1FFF
-            // Drop fragments; MTU 202 means no fragmentation should occur.
+            // Drop fragments; privacy MTU is Sphinx INNER minus dest MAC and frame header.
             if (moreFragments || fragmentOffset != 0) return null
             val protoNum = raw[OFFSET_PROTOCOL].toInt() and BYTE_MASK
             val protocol = when (protoNum) {
