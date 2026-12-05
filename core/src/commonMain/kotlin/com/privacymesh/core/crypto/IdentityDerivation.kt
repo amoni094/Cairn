@@ -13,6 +13,14 @@ internal object IdentityDerivation {
     const val PASSPHRASE_BYTES = 32
     const val MESH_ID_BYTES = 16
     const val INFO_X25519 = "x25519-dh-v1"
+    const val INFO_IDENTITY_X25519 = "identity-x25519-v1"
+
+    /**
+     * Stable 32-byte LXMF sealing pin derived from the long-term Ed25519
+     * public key. Not the rotating mix-epoch X25519 key.
+     */
+    fun identityX25519FromSignPk(signPk: ByteArray): ByteArray =
+        HkdfSha256.derive(ikm = signPk, info = INFO_IDENTITY_X25519, length = SEED_BYTES)
 
     /** HKDF-SHA256(seed, info=[INFO_X25519]) then RFC 7748 clamp. Caller wipes the result. */
     fun x25519Private(seed: ByteArray, nacl: NaclBridge): AppResult<ByteArray> {

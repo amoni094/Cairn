@@ -74,7 +74,13 @@ class InboundPacketHandler(
                         try {
                             val dest = peeled.value.nextDestination
                             if (us != null && dest.constantTimeEquals(us)) {
-                                engine?.ingestFromMesh(peeled.value.packet.payload)
+                                val inner = peeled.value.packet.payload
+                                if (inner.size >= TUNNEL_FRAME_MAGIC_LEN &&
+                                    inner[0] == TUNNEL_FRAME_MAGIC_0 &&
+                                    inner[1] == TUNNEL_FRAME_MAGIC_1
+                                ) {
+                                    engine?.ingestFromMesh(inner)
+                                }
                             } else {
                                 reticulum.send(dest, sphinx.encode(peeled.value.packet))
                             }
@@ -92,4 +98,11 @@ class InboundPacketHandler(
     }
 
     private fun epochDay(): Long = System.currentTimeMillis() / 86_400_000L
+
+    private companion object {
+        /** Must match [com.privacymesh.tunnel.MeshTunnelFrame] magic 0xC0DE. */
+        const val TUNNEL_FRAME_MAGIC_LEN: Int = 2
+        val TUNNEL_FRAME_MAGIC_0: Byte = 0xC0.toByte()
+        val TUNNEL_FRAME_MAGIC_1: Byte = 0xDE.toByte()
+    }
 }

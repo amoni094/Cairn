@@ -9,8 +9,9 @@ import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
 /**
- * Chunked TUN-frame wrap: a payload larger than [SphinxLayer.PAYLOAD_LEN] is
+ * TUN-frame wrap: a payload larger than [SphinxLayer.DEST_COVERED_LEN] is
  * sliced, each slice wrapped, encoded, decoded, and hop-0 peeled.
+ * Oversized inners are rejected (dest-MAC occupies the last 16 inner bytes).
  */
 class SphinxTunFrameWrap {
     @Test
@@ -25,8 +26,8 @@ class SphinxTunFrameWrap {
             )
         }
         val payload = ByteArray(400) { i -> (i and 0xFF).toByte() }
-        val slices = payload.toList().chunked(SphinxLayer.PAYLOAD_LEN).map { it.toByteArray() }
-        assertEquals(2, slices.size)
+        val slices = payload.toList().chunked(SphinxLayer.DEST_COVERED_LEN).map { it.toByteArray() }
+        assertEquals(3, slices.size)
 
         for (slice in slices) {
             val wrapped = layer.wrap(hops, slice)
@@ -42,6 +43,22 @@ class SphinxTunFrameWrap {
                 "peel hop 0 failed: $peeled",
             )
         }
+    }
+
+    @Test
+    fun `wrap rejects inner larger than dest-covered length`() {
+        val layer = SphinxLayer()
+        val privs = List(SphinxLayer.HOPS) { Curve25519.generatePrivate() }
+        val hops = privs.mapIndexed { index, priv ->
+            SphinxLayer.MixHop(
+                publicKey = Curve25519.publicFromPrivate(priv),
+                destinationHash = ByteArray(SphinxLayer.DEST_LEN) { (index + 1).toByte() },
+                delayBucket = 0,
+            )
+        }
+        val tooBig = ByteArray(SphinxLayer.DEST_COVERED_LEN + 1)
+        val wrapped = layer.wrap(hops, tooBig)
+        assertTrue(wrapped is AppResult.Failure, "wrap accepted dest-MAC overflow: $wrapped")
     }
 
     @Test

@@ -4,6 +4,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 import com.privacymesh.core.crypto.Curve25519
+import com.privacymesh.core.crypto.IdentityDerivation
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.NaclBridge
 import com.privacymesh.core.db.dao.ConversationDao
@@ -12,6 +13,7 @@ import com.privacymesh.core.db.entities.PeerEntity
 import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
+import com.privacymesh.core.util.constantTimeEquals
 import com.privacymesh.core.util.wipe
 import java.security.MessageDigest
 import java.util.concurrent.ConcurrentHashMap
@@ -29,7 +31,7 @@ import kotlinx.coroutines.withContext
  *   [53..84] signPublicKey (32 bytes Ed25519 identity public key)
  *   [85..86] jurisdictionLen (uint16 big-endian)
  *   [87..)   jurisdiction ASCII (max 8), then relayPublicKey (32) iff INTERNET_CAPABLE
- *   last 64  Ed25519 signature over SHA-256(meshId || mixPublicKey || flags || epochDay || jurisdiction)
+ *   last 64  Ed25519 signature over SHA-256(meshId || mixPublicKey || flags || epochDay || signPublicKey || jurisdiction)
  *
  * Phase 1 does not carry rfNeighbourhood / inviteLineage; those stay null.
  */
@@ -83,10 +85,12 @@ class AnnounceHandler @Inject constructor(
             ),
         )
         conversationDao.byPeer(parsed.meshId)?.let { existing ->
+            val signPk = parsed.signPublicKey ?: return@let
+            val identityX = IdentityDerivation.identityX25519FromSignPk(signPk)
             val existingKey = existing.peerX25519PublicKey
             if (existingKey == null) {
-                conversationDao.update(existing.copy(peerX25519PublicKey = parsed.mixPublicKey.copyOf()))
-            } else if (!existingKey.contentEquals(parsed.mixPublicKey)) {
+                conversationDao.update(existing.copy(peerX25519PublicKey = identityX))
+            } else if (!existingKey.contentEquals(identityX)) {
                 val meshHex = parsed.meshId.joinToString("") { "%02x".format(it) }
                 SecureLog.w(TAG, "meshId key mismatch: ignoring announce pubkey change for $meshHex")
             }
@@ -115,7 +119,7 @@ class AnnounceHandler @Inject constructor(
             val flags = ((if (isMixCapable) 0x01 else 0) or (if (isInternetCapable) 0x02 else 0)).toByte()
             val epoch = epochDay()
             val jurBytes = (jurisdiction ?: "").toByteArray(Charsets.US_ASCII)
-            val preimage = signedPreimage(meshId, mixPk, flags, epoch, jurBytes)
+            val preimage = signedPreimage(meshId, mixPk, flags, epoch, jurBytes, signPk)
             val sig = when (val r = keys.ed25519Sign(preimage)) {
                 is AppResult.Success -> r.value
                 is AppResult.Failure -> return null
@@ -179,8 +183,10 @@ class AnnounceHandler @Inject constructor(
         val today = epochDay()
         if (kotlin.math.abs(epoch - today) > 1) return null
 
-        val preimage = signedPreimage(meshId, mixPk, flags, epoch, jurBytes)
+        val preimage = signedPreimage(meshId, mixPk, flags, epoch, jurBytes, signPk)
         val signatureValid = verifyAnnounce(preimage, signature, signPk) ?: return null
+        val expectedMeshId = IdentityDerivation.meshId(signPk)
+        if (!meshId.constantTimeEquals(expectedMeshId)) return null
 
         return MixCapablePeer(
             meshId = meshId,
@@ -199,16 +205,16 @@ class AnnounceHandler @Inject constructor(
     }
 
     /**
-     * @return true/false when verification ran; null when the signature is invalid
-     * and we must drop the announce. Stub-accepts (true) if libsodium is missing.
+     * @return true when verification ran and succeeded; null to drop the announce.
+     * Fail-closed when libsodium is unavailable — never stub-accept.
      */
     private fun verifyAnnounce(preimage: ByteArray, signature: ByteArray, signPk: ByteArray): Boolean? {
         if (!nacl.canVerifyAnnounces) {
             if (!loggedStubVerify) {
                 loggedStubVerify = true
-                SecureLog.w(TAG, "libsodium unavailable; stub-accepting announce signatures")
+                SecureLog.w(TAG, "libsodium unavailable; dropping announce signatures (fail-closed)")
             }
-            return true
+            return null
         }
         return if (nacl.ed25519Verify(preimage, signature, signPk)) true else null
     }
@@ -240,12 +246,14 @@ class AnnounceHandler @Inject constructor(
             flags: Byte,
             epochDay: Int,
             jurisdiction: ByteArray,
+            signPublicKey: ByteArray,
         ): ByteArray {
             val md = MessageDigest.getInstance("SHA-256")
             md.update(meshId)
             md.update(mixPublicKey)
             md.update(flags)
             md.update(u32(epochDay))
+            md.update(signPublicKey)
             md.update(jurisdiction)
             return md.digest()
         }

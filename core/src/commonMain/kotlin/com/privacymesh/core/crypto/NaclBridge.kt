@@ -154,7 +154,7 @@ class NaclBridge @Inject constructor() {
 
     /**
      * Verify a detached Ed25519 signature. Returns false if libsodium is
-     * missing — [AnnounceHandler] fail-opens in that case via [canVerifyAnnounces].
+     * missing — [AnnounceHandler] fail-closes in that case via [canVerifyAnnounces].
      */
     fun ed25519Verify(message: ByteArray, signature: ByteArray, publicKey: ByteArray): Boolean {
         if (signature.size != 64 || publicKey.size != 32) return false

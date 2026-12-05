@@ -65,7 +65,10 @@ class SphinxLayer @Inject constructor() {
         if (hops.any { Curve25519.isLowOrder(it.publicKey) }) {
             return AppResult.Failure("Mix public key failed low-order check")
         }
-        val payload = padPayload(innerPayload)
+        val payload = when (val padded = padPayload(innerPayload)) {
+            is AppResult.Failure -> return padded
+            is AppResult.Success -> padded.value
+        }
         val ephemeral = Curve25519.generatePrivate(rng)
         var alpha = Curve25519.publicFromPrivate(ephemeral)
         val shared = Array(HOPS) { ByteArray(0) }
@@ -296,11 +299,13 @@ class SphinxLayer @Inject constructor() {
         )
     }
 
-    private fun padPayload(inner: ByteArray): ByteArray {
+    private fun padPayload(inner: ByteArray): AppResult<ByteArray> {
+        if (inner.size > DEST_COVERED_LEN) {
+            return AppResult.Failure("Sphinx inner payload exceeds dest-covered length")
+        }
         val out = ByteArray(INNER_LEN)
-        val n = minOf(inner.size, DEST_COVERED_LEN)
-        inner.copyInto(out, 0, 0, n)
-        return out
+        inner.copyInto(out, 0, 0, inner.size)
+        return AppResult.Success(out)
     }
 
     private fun routingBlock(hop: MixHop, nextGamma: ByteArray, hopsFromExit: Int): ByteArray {

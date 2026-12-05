@@ -30,7 +30,7 @@ data class TunnelConfig(
         const val DEFAULT_TUN_ADDRESS: String = "10.13.37.1"
         const val DEFAULT_TUN_MASK: Int = 24
         const val DEFAULT_TUN_MTU: Int = 1500
-        /** Sphinx INNER_LEN (192) minus MeshTunnelFrame.HEADER_SIZE (6); dest MAC occupies the rest of INNER. */
+        /** Sphinx DEST_COVERED_LEN minus MeshTunnelFrame.HEADER_SIZE (magic+id+len). */
         const val MAX_PRIVACY_MTU: Int = SphinxLayer.DEST_COVERED_LEN - MeshTunnelFrame.HEADER_SIZE
         const val DEFAULT_SOCKS5_PORT: Int = 1080
         const val DEFAULT_SOCKS5_ENABLED: Boolean = true

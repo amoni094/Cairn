@@ -16,26 +16,37 @@ fun interface TunWriter {
 }
 
 /**
- * Compact mesh-layer frame: 4-byte session id (big-endian, truncated from
- * [Long] to [Int]) + 2-byte payload length + payload.
+ * Compact mesh-layer frame: 2-byte magic (0xC0DE) + 4-byte session id
+ * (big-endian, truncated from [Long] to [Int]) + 2-byte payload length + payload.
  *
  * Sphinx wrapping is the bearer layer's job; this frame is not onion-encrypted.
+ * Magic demux bounds TUN ingest to packets that know the frame format.
  */
 object MeshTunnelFrame {
+    /** First two payload bytes; drop Sphinx exit payloads that do not match. */
+    const val MAGIC: Int = 0xC0DE
+
+    /** Wire size of the magic prefix. */
+    const val MAGIC_BYTES: Int = 2
+
     /** Wire size of the session id. */
     const val SESSION_ID_BYTES: Int = 4
 
     /** Wire size of the payload length. */
     const val LENGTH_BYTES: Int = 2
 
-    /** Combined header size. */
-    const val HEADER_SIZE: Int = SESSION_ID_BYTES + LENGTH_BYTES
+    /** Combined header size (magic + session id + length). */
+    const val HEADER_SIZE: Int = MAGIC_BYTES + SESSION_ID_BYTES + LENGTH_BYTES
 
     private const val BYTE_MASK: Int = 0xFF
     private const val SHIFT_24: Int = 24
     private const val SHIFT_16: Int = 16
     private const val SHIFT_8: Int = 8
     private const val MAX_PAYLOAD: Int = 0xFFFF
+    private const val MAGIC_0: Byte = 0xC0.toByte()
+    private const val MAGIC_1: Byte = 0xDE.toByte()
+    private const val ID_OFFSET: Int = MAGIC_BYTES
+    private const val LEN_OFFSET: Int = MAGIC_BYTES + SESSION_ID_BYTES
 
     /**
      * Encode [sessionId] and [payload] into a mesh tunnel frame.
@@ -44,31 +55,35 @@ object MeshTunnelFrame {
     fun encode(sessionId: Long, payload: ByteArray): ByteArray? {
         if (payload.size > MAX_PAYLOAD) return null
         val out = ByteArray(HEADER_SIZE + payload.size)
+        out[0] = MAGIC_0
+        out[1] = MAGIC_1
         val id = sessionId.toInt()
-        out[0] = (id ushr SHIFT_24).toByte()
-        out[1] = (id ushr SHIFT_16).toByte()
-        out[2] = (id ushr SHIFT_8).toByte()
-        out[3] = id.toByte()
+        out[ID_OFFSET] = (id ushr SHIFT_24).toByte()
+        out[ID_OFFSET + 1] = (id ushr SHIFT_16).toByte()
+        out[ID_OFFSET + 2] = (id ushr SHIFT_8).toByte()
+        out[ID_OFFSET + 3] = id.toByte()
         val len = payload.size
-        out[4] = (len ushr SHIFT_8).toByte()
-        out[5] = len.toByte()
+        out[LEN_OFFSET] = (len ushr SHIFT_8).toByte()
+        out[LEN_OFFSET + 1] = len.toByte()
         payload.copyInto(out, HEADER_SIZE)
         return out
     }
 
     /**
-     * Decode a mesh tunnel frame. Returns null if the buffer is truncated.
+     * Decode a mesh tunnel frame. Returns null if the buffer is truncated
+     * or the magic prefix is missing.
      */
     fun decode(raw: ByteArray): Decoded? {
         if (raw.size < HEADER_SIZE) return null
+        if (raw[0] != MAGIC_0 || raw[1] != MAGIC_1) return null
         val id = (
-            ((raw[0].toInt() and BYTE_MASK) shl SHIFT_24) or
-                ((raw[1].toInt() and BYTE_MASK) shl SHIFT_16) or
-                ((raw[2].toInt() and BYTE_MASK) shl SHIFT_8) or
-                (raw[3].toInt() and BYTE_MASK)
+            ((raw[ID_OFFSET].toInt() and BYTE_MASK) shl SHIFT_24) or
+                ((raw[ID_OFFSET + 1].toInt() and BYTE_MASK) shl SHIFT_16) or
+                ((raw[ID_OFFSET + 2].toInt() and BYTE_MASK) shl SHIFT_8) or
+                (raw[ID_OFFSET + 3].toInt() and BYTE_MASK)
             ).toLong() and 0xFFFF_FFFFL
-        val len = ((raw[4].toInt() and BYTE_MASK) shl SHIFT_8) or
-            (raw[5].toInt() and BYTE_MASK)
+        val len = ((raw[LEN_OFFSET].toInt() and BYTE_MASK) shl SHIFT_8) or
+            (raw[LEN_OFFSET + 1].toInt() and BYTE_MASK)
         if (raw.size < HEADER_SIZE + len) return null
         val payload = raw.copyOfRange(HEADER_SIZE, HEADER_SIZE + len)
         return Decoded(sessionId = id, payload = payload)

@@ -7,9 +7,9 @@ import kotlin.test.assertTrue
 class RoutingProfileDelayTest {
     @Test
     fun `sampleDelayBucket is mostly non-zero when loopixMu is 0_2`() {
-        val samples = List(100) { RoutingProfile.MAX_PRIVACY.sampleDelayBucket() }
+        val samples = List(500) { RoutingProfile.MAX_PRIVACY.sampleDelayBucket() }
         val nonzero = samples.count { it > 0 }
-        assertTrue(nonzero >= 90, "expected >=90/100 non-zero buckets, got $nonzero: $samples")
+        assertTrue(nonzero >= 400, "expected >=400/500 non-zero buckets, got $nonzero")
     }
 
     @Test

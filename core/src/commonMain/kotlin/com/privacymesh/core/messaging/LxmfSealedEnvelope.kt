@@ -211,12 +211,20 @@ class LxmfSealedEnvelope @Inject constructor() {
      * next bucket so trailing-zero payloads still round-trip.
      */
     private fun padToNextBucket(plain: ByteArray): ByteArray {
-        val maxPlain = SphinxLayer.INNER_LEN - VERSION_LEN - EPH_LEN - NONCE_LEN - GCM_TAG_LEN
+        // v2 wire = version + ephPub + nonce + GCM tag + padded plain must fit
+        // in DEST_COVERED_LEN so the dest-MAC is not written over the GCM tag.
+        val maxEncodedOverhead = VERSION_LEN + EPH_LEN + NONCE_LEN + GCM_TAG_LEN
+        val maxPadded = SphinxLayer.DEST_COVERED_LEN - maxEncodedOverhead
         val needed = plain.size + 1
-        if (needed > maxPlain) {
-            throw IllegalArgumentException("plaintext exceeds Sphinx inner ($maxPlain bytes)")
+        if (needed > MAX_BUCKET) {
+            throw IllegalArgumentException(
+                "plaintext exceeds Sphinx dest-covered envelope ($MAX_BUCKET-byte bucket)",
+            )
         }
-        val buckets = intArrayOf(32, 64, 96, 128, maxPlain)
+        if (MAX_BUCKET > maxPadded) {
+            throw IllegalArgumentException("LXMF bucket exceeds dest-covered length")
+        }
+        val buckets = intArrayOf(32, 64, MAX_BUCKET)
         val target = buckets.first { it >= needed }
         val out = ByteArray(target)
         out[0] = plain.size.toByte()
@@ -259,5 +267,7 @@ class LxmfSealedEnvelope @Inject constructor() {
         private val AAD = byteArrayOf(VERSION)
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val AES = "AES"
+        /** Largest pad bucket that fits DEST_COVERED_LEN with v2 overhead (61+96=157). */
+        private const val MAX_BUCKET = 96
     }
 }
