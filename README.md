@@ -100,7 +100,7 @@ can transit. Tor cannot address this scenario at all.
 | Android | System VPN (`VpnService`) | No | No (VPN covers all apps) |
 | Linux | TUN device (`pmesh0`) | Yes | Yes — port 1080 |
 | macOS | TUN device (`utunN`) | Yes | Yes — port 1080 |
-| Windows | — (Wintun, planned) | — | Yes — port 1080 |
+| Windows | TUN device via Wintun (`wintun.dll`) | Yes (admin) | Yes — port 1080 |
 
 Minimum Android API: 26. JVM minimum: JDK 17.
 
@@ -157,7 +157,9 @@ communication in a life-safety situation.
 - LoRa hardware support requires a physical LoRa module; device drivers are
   platform-specific and not yet included.
 - Reticulum network stack integration (RF bearers) is experimental.
-- Windows TUN adapter (Wintun) is not yet implemented; SOCKS5 is available.
+- Windows TUN uses Wintun (`wintun.dll`). The DLL is not bundled — obtain it from
+  https://www.wintun.net/ (MIT licence) and place it in the app directory or PATH.
+  Administrator privileges are required to create the adapter.
 - Desktop SQLite is not encrypted in Phase 1 — protect the data directory with
   full-disk encryption and 0600 permissions.
 - A backdoored OS, compromised JVM, or unlocked stolen device can unwrap keys.
