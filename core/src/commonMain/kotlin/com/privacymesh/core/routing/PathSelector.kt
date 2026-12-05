@@ -51,7 +51,12 @@ class PathSelector @Inject constructor(
         if (profile != RoutingProfile.MAX_PRIVACY) {
             return AppResult.Failure("PathSelector is only used for MAX_PRIVACY mix paths")
         }
-        val mixable = candidates.filter { it.peer.isMixCapable && it.peer.interfaceIsRf }
+        val mixable = candidates.filter {
+            it.peer.isMixCapable &&
+                it.peer.interfaceIsRf &&
+                !isAu(it.peer.jurisdiction) &&
+                !isAu(it.geographicRegion)
+        }
         if (mixable.size < 3) {
             return AppResult.Failure("Fewer than 3 MIX_CAPABLE RF peers; queue and retry")
         }
@@ -89,8 +94,12 @@ class PathSelector @Inject constructor(
         if (hops.any { it.loopFailRate > 0.10 }) return true
         val rtt = hops.sumOf { it.estimatedRttMs }
         if (rtt > rttBudgetMs) return true
+        // Same AU hard-reject as InternetRelayProtocol.pickNode (spec §14b).
+        if (hops.any { isAu(it.peer.jurisdiction) || isAu(it.geographicRegion) }) return true
         return false
     }
+
+    private fun isAu(code: String?): Boolean = code.equals("AU", ignoreCase = true)
 
     private fun score(hops: List<CandidateHop>, profile: RoutingProfile): Double {
         val links = hops.map { it.inboundBearer }

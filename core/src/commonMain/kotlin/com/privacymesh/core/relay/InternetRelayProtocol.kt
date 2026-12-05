@@ -54,15 +54,20 @@ class InternetRelayProtocol @Inject constructor(
             "No INTERNET_CAPABLE node found. Retrying every 5 minutes.",
         )
         val eph = Curve25519.generatePrivate()
-        val ephPub = Curve25519.publicFromPrivate(eph)
-        val ss = Curve25519.sharedSecret(eph, node.relayPublicKey)
-            ?: return AppResult.Failure("Relay public key rejected")
-        val salt = node.meshId
-        val key = HkdfSha256.derive(ss, INFO, 32, salt)
-        eph.fill(0)
-        ss.fill(0)
-        val streamId = ByteArray(8).also { SecureRandom().nextBytes(it) }
-        return AppResult.Success(Session(node, key, streamId, ephPub))
+        try {
+            val ephPub = Curve25519.publicFromPrivate(eph)
+            val ss = Curve25519.sharedSecret(eph, node.relayPublicKey)
+                ?: return AppResult.Failure("Relay public key rejected")
+            val key = try {
+                HkdfSha256.derive(ss, INFO, 32, salt = node.meshId)
+            } finally {
+                ss.fill(0)
+            }
+            val streamId = ByteArray(8).also { SecureRandom().nextBytes(it) }
+            return AppResult.Success(Session(node, key, streamId, ephPub))
+        } finally {
+            eph.fill(0)
+        }
     }
 
     fun encrypt(session: Session, destHostPort: ByteArray, plaintext: ByteArray): Frame {

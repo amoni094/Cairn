@@ -12,18 +12,25 @@ internal object ChaCha20 {
         val ks = ByteArray(64)
         var offset = 0
         var ctr = counter
-        while (offset < out.size) {
-            chachaBlock(block, key, nonce12, ctr)
-            intsToBytes(block, ks)
-            val n = minOf(64, out.size - offset)
-            for (i in 0 until n) {
-                out[offset + i] = (out[offset + i].toInt() xor (ks[i].toInt() and 0xFF)).toByte()
+        try {
+            while (offset < out.size) {
+                if (offset > 0 && ctr == 0) {
+                    error("ChaCha20 counter wrapped")
+                }
+                chachaBlock(block, key, nonce12, ctr)
+                intsToBytes(block, ks)
+                val n = minOf(64, out.size - offset)
+                for (i in 0 until n) {
+                    out[offset + i] = (out[offset + i].toInt() xor (ks[i].toInt() and 0xFF)).toByte()
+                }
+                offset += n
+                ctr += 1
             }
-            offset += n
-            ctr += 1
+            return out
+        } finally {
+            ks.fill(0)
+            block.fill(0)
         }
-        ks.fill(0)
-        return out
     }
 
     private fun chachaBlock(out: IntArray, key: ByteArray, nonce: ByteArray, counter: Int) {

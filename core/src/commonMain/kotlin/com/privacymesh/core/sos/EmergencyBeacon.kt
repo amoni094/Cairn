@@ -1,5 +1,7 @@
 package com.privacymesh.core.sos
 
+import com.privacymesh.core.crypto.HkdfSha256
+
 data class EmergencyBeacon(
     val latitude: Double?,
     val longitude: Double?,
@@ -8,11 +10,12 @@ data class EmergencyBeacon(
     val messageHash: ByteArray,
     val deviceId: ByteArray,
 ) {
-    /** Pack into a 32-byte RF burst: meshId[16] || timestampBe[8] || hashPrefix[8]. */
+    /** Pack into a 32-byte RF burst: sosId[16] || timestampBe[8] || hashPrefix[8]. */
     fun toBytes(): ByteArray {
         val out = ByteArray(BEACON_BYTES)
-        val idn = minOf(deviceId.size, DEVICE_ID_LEN)
-        System.arraycopy(deviceId, 0, out, 0, idn)
+        val sosId = HkdfSha256.derive(deviceId, SOS_ID_INFO, DEVICE_ID_LEN)
+        System.arraycopy(sosId, 0, out, 0, DEVICE_ID_LEN)
+        sosId.fill(0)
         var ts = timestampMs
         for (i in TIMESTAMP_LEN - 1 downTo 0) {
             out[DEVICE_ID_LEN + i] = (ts and 0xFFL).toByte()
@@ -28,5 +31,6 @@ data class EmergencyBeacon(
         private const val DEVICE_ID_LEN = 16
         private const val TIMESTAMP_LEN = 8
         private const val HASH_PREFIX_LEN = 8
+        private const val SOS_ID_INFO = "sos-beacon-v1"
     }
 }

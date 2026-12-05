@@ -11,6 +11,7 @@ import com.privacymesh.core.messaging.LxmfSealedEnvelope
 import com.privacymesh.core.messaging.MessageRepository
 import com.privacymesh.core.network.AnnounceHandler
 import com.privacymesh.core.network.BearerManager
+import com.privacymesh.core.network.InboundPacketHandler
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.network.ReticulumBridge
@@ -25,6 +26,7 @@ import com.privacymesh.desktop.bearers.TorBearerManager
 import com.privacymesh.desktop.daemon.DesktopDaemon
 import com.privacymesh.desktop.prefs.FileMeshPreferences
 import java.io.File
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.runBlocking
 import org.koin.dsl.module
 
@@ -41,20 +43,7 @@ object DesktopModule {
         single { NaclBridge() }
         single { KeyManager(get(), configDir().absolutePath) }
         single<MeshPreferences> { FileMeshPreferences(configDir()) }
-        single {
-            val keys: KeyManager = get()
-            val pass = runBlocking {
-                when (val r = keys.databasePassphrase()) {
-                    is AppResult.Success -> r.value
-                    is AppResult.Failure -> error("database passphrase unavailable: ${r.message}")
-                }
-            }
-            try {
-                AppDatabase(configDir().absolutePath, pass)
-            } finally {
-                pass.wipe()
-            }
-        }
+        single { openEncryptedDatabase(get(), configDir().absolutePath) }
         single { MixCapableTracker() }
         single { InternetRelayProtocol(get()) }
         single { CompellabilityScorer() }
@@ -69,12 +58,31 @@ object DesktopModule {
         single { ReplayCache(get()) }
         single { ConversationManager(get()) }
         single { MessageRepository(get()) }
-        single { DraftQueue(get(), get(), get(), get(), get(), get(), get(), get()) }
-        single { AnnounceHandler(get(), get()) }
+        single { DraftQueue(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+        single { AnnounceHandler(get(), get(), get()) }
         single { ReticulumBridge(isLowRam = false) }
         single { TcpBearerManager() }
         single { TorBearerManager() }
         single { BearerManager(listOf(get<TcpBearerManager>(), get<TorBearerManager>())) }
-        single { DesktopDaemon(get(), get(), get(), get()) }
+        single { InboundPacketHandler(get(), get(), get(), get()) }
+        single { DesktopDaemon(get(), get(), get(), get(), get(), get()) }
+    }
+
+    /**
+     * Passphrase unwrap is suspend; Koin `single {}` is not. Isolated here so the
+     * graph lambda itself does not nest runBlocking.
+     */
+    private fun openEncryptedDatabase(keys: KeyManager, path: String): AppDatabase {
+        val pass = runBlocking(Dispatchers.IO) {
+            when (val r = keys.databasePassphrase()) {
+                is AppResult.Success -> r.value
+                is AppResult.Failure -> error("database passphrase unavailable: ${r.message}")
+            }
+        }
+        try {
+            return AppDatabase(path, pass)
+        } finally {
+            pass.wipe()
+        }
     }
 }

@@ -219,6 +219,13 @@ actual class KeyManager actual constructor(
                     store.deleteEntry(ALIAS_SEED)
                     persist(store, password)
                 }
+                SecureRandom().nextBytes(overwrite)
+                store.setEntry(
+                    ALIAS_SEED,
+                    KeyStore.SecretKeyEntry(SecretKeySpec(overwrite, "AES")),
+                    KeyStore.PasswordProtection(password),
+                )
+                persist(store, password)
             } finally {
                 overwrite.wipe()
                 password.fill('\u0000')

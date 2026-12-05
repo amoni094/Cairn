@@ -10,7 +10,7 @@ import java.security.SecureRandom
 /**
  * Phase 1 Sphinx: 3 fixed hops, per-hop HKDF domain labels, ChaCha20 SPRP XOR
  * on the mix payload (not AEAD), single 128-bit truncated HMAC gamma over
- * (alpha || beta || payload_ct). Nonce is KDF(s_i, "nonce"), never a sender
+ * (alpha || beta) only — never the payload. Nonce is KDF(s_i, "nonce"), never a sender
  * counter. Alpha is rejected if it is a Curve25519 low-order point.
  */
 @Singleton
@@ -102,7 +102,7 @@ class SphinxLayer @Inject constructor() {
                 System.arraycopy(block, 0, shifted, 0, BLOCK_LEN)
                 System.arraycopy(beta, 0, shifted, BLOCK_LEN, BETA_LEN - BLOCK_LEN)
                 beta = ChaCha20.xor(keys[i].enc, keys[i].nonce, shifted)
-                gamma = hmacGamma(keys[i].mac, alphas[i], beta, payloadCt)
+                gamma = hmacGamma(keys[i].mac, alphas[i], beta)
             }
             return AppResult.Success(
                 SphinxPacket(alpha = alphas[0], beta = beta, gamma = gamma, payload = payloadCt),
@@ -129,7 +129,7 @@ class SphinxLayer @Inject constructor() {
         var keys = HopKeys.empty()
         try {
             keys = HopKeys.derive(ss)
-            val expected = hmacGamma(keys.mac, packet.alpha, packet.beta, packet.payload)
+            val expected = hmacGamma(keys.mac, packet.alpha, packet.beta)
             if (!expected.constantTimeEquals(packet.gamma)) {
                 return AppResult.Failure("Sphinx gamma mismatch")
             }
@@ -164,6 +164,41 @@ class SphinxLayer @Inject constructor() {
         }
     }
 
+    /**
+     * Replay tag from DH(ss) only — no beta/payload decrypt. Callers must
+     * [ReplayCache.seen] this tag before [processHop] and [ReplayCache.remember]
+     * only after processHop succeeds.
+     */
+    fun replayTag(nodePrivate: ByteArray, alpha: ByteArray): ByteArray? {
+        if (Curve25519.isLowOrder(alpha)) return null
+        val ss = Curve25519.sharedSecret(nodePrivate, alpha) ?: return null
+        return try {
+            HkdfSha256.derive(ss, LABEL_REPLAY, 32)
+        } finally {
+            ss.fill(0)
+        }
+    }
+
+    fun encode(packet: SphinxPacket): ByteArray {
+        val out = ByteArray(WIRE_LEN)
+        var o = 0
+        packet.alpha.copyInto(out, o); o += ALPHA_LEN
+        packet.beta.copyInto(out, o); o += BETA_LEN
+        packet.gamma.copyInto(out, o); o += GAMMA_LEN
+        packet.payload.copyInto(out, o)
+        return out
+    }
+
+    fun decode(raw: ByteArray): SphinxPacket? {
+        if (raw.size != WIRE_LEN) return null
+        var o = 0
+        val alpha = raw.copyOfRange(o, o + ALPHA_LEN); o += ALPHA_LEN
+        val beta = raw.copyOfRange(o, o + BETA_LEN); o += BETA_LEN
+        val gamma = raw.copyOfRange(o, o + GAMMA_LEN); o += GAMMA_LEN
+        val payload = raw.copyOfRange(o, o + PAYLOAD_LEN)
+        return SphinxPacket(alpha, beta, gamma, payload)
+    }
+
     private fun padPayload(inner: ByteArray): ByteArray {
         val out = ByteArray(PAYLOAD_LEN)
         val n = minOf(inner.size, PAYLOAD_LEN)
@@ -179,8 +214,8 @@ class SphinxLayer @Inject constructor() {
         return block
     }
 
-    private fun hmacGamma(macKey: ByteArray, alpha: ByteArray, beta: ByteArray, payload: ByteArray): ByteArray {
-        val mac = HkdfSha256.hmacSha256(macKey, alpha + beta + payload)
+    private fun hmacGamma(macKey: ByteArray, alpha: ByteArray, beta: ByteArray): ByteArray {
+        val mac = HkdfSha256.hmacSha256(macKey, alpha + beta)
         return mac.copyOf(GAMMA_LEN)
     }
 
@@ -204,12 +239,16 @@ class SphinxLayer @Inject constructor() {
 
             fun derive(s: ByteArray): HopKeys {
                 val nonceFull = HkdfSha256.derive(s, LABEL_NONCE, 32)
-                return HopKeys(
-                    enc = HkdfSha256.derive(s, LABEL_ENC, 32),
-                    mac = HkdfSha256.derive(s, LABEL_MAC, 32),
-                    payload = HkdfSha256.derive(s, LABEL_PAYLOAD, 32),
-                    nonce = nonceFull.copyOf(12),
-                )
+                try {
+                    return HopKeys(
+                        enc = HkdfSha256.derive(s, LABEL_ENC, 32),
+                        mac = HkdfSha256.derive(s, LABEL_MAC, 32),
+                        payload = HkdfSha256.derive(s, LABEL_PAYLOAD, 32),
+                        nonce = nonceFull.copyOf(12),
+                    )
+                } finally {
+                    nonceFull.fill(0)
+                }
             }
         }
     }
@@ -222,6 +261,7 @@ class SphinxLayer @Inject constructor() {
         const val BLOCK_LEN = 48
         const val BETA_LEN = BLOCK_LEN * (HOPS + 1)
         const val PAYLOAD_LEN = 208
+        const val WIRE_LEN = ALPHA_LEN + BETA_LEN + GAMMA_LEN + PAYLOAD_LEN
         const val LABEL_ENC = "enc"
         const val LABEL_MAC = "mac"
         const val LABEL_PAYLOAD = "payload"

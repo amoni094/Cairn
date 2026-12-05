@@ -52,8 +52,12 @@ internal object Curve25519 {
 
     fun publicFromPrivate(priv: ByteArray): ByteArray {
         val clamped = priv.copyOf()
-        clamp(clamped)
-        return encodeU(mul(decodeScalar(clamped), BASE_U))
+        try {
+            clamp(clamped)
+            return encodeU(mul(decodeScalar(clamped), BASE_U))
+        } finally {
+            clamped.fill(0)
+        }
     }
 
     /**
@@ -64,11 +68,14 @@ internal object Curve25519 {
         if (peerPublic.size != 32) return null
         if (isLowOrder(peerPublic)) return null
         val clamped = priv.copyOf()
-        clamp(clamped)
-        val ss = encodeU(mul(decodeScalar(clamped), decodeU(peerPublic)))
-        clamped.fill(0)
-        if (ss.all { it == 0.toByte() }) return null
-        return ss
+        try {
+            clamp(clamped)
+            val ss = encodeU(mul(decodeScalar(clamped), decodeU(peerPublic)))
+            if (ss.all { it == 0.toByte() }) return null
+            return ss
+        } finally {
+            clamped.fill(0)
+        }
     }
 
     fun isLowOrder(u: ByteArray): Boolean {
@@ -88,10 +95,12 @@ internal object Curve25519 {
     /** Blind alpha: encode(u * blind_scalar). */
     fun blind(alpha: ByteArray, blind32: ByteArray): ByteArray {
         val b = blind32.copyOf()
-        clamp(b)
-        val out = encodeU(mul(decodeScalar(b), decodeU(alpha)))
-        b.fill(0)
-        return out
+        try {
+            clamp(b)
+            return encodeU(mul(decodeScalar(b), decodeU(alpha)))
+        } finally {
+            b.fill(0)
+        }
     }
 
     private fun clamp(s: ByteArray) {

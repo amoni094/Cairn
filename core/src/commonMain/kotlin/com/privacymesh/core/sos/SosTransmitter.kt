@@ -1,5 +1,6 @@
 package com.privacymesh.core.sos
 
+import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.ReticulumBridge
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
@@ -12,6 +13,7 @@ import kotlinx.coroutines.delay
  */
 class SosTransmitter(
     private val reticulum: ReticulumBridge,
+    private val bearers: BearerManager,
     private val dialer: EmergencyDialer,
 ) {
     suspend fun burst(beacon: EmergencyBeacon): AppResult<Unit> {
@@ -20,8 +22,9 @@ class SosTransmitter(
             val payload = beacon.toBytes()
             when (val r = reticulum.send(BROADCAST_DEST, payload)) {
                 is AppResult.Success -> sent++
-                is AppResult.Failure -> SecureLog.w(TAG, "burst $i failed: ${r.message}")
+                is AppResult.Failure -> SecureLog.w(TAG, "burst $i reticulum failed: ${r.message}")
             }
+            if (bearers.sendOnAll(BROADCAST_DEST, payload) > 0) sent++
             payload.wipe()
             if (i < BURST_COUNT - 1) delay(BURST_GAP_MS)
         }

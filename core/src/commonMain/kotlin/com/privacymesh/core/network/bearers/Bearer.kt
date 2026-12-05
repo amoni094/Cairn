@@ -12,4 +12,14 @@ interface Bearer {
     val isUp: StateFlow<Boolean>
     suspend fun start()
     suspend fun stop()
+
+    /**
+     * Send [payload] toward [destination] (16-byte mesh id). Default is fail-closed:
+     * stubs that never transmit return false so [BearerManager.sendOnAll] does not
+     * report a silent success.
+     */
+    suspend fun send(destination: ByteArray, payload: ByteArray): Boolean = false
+
+    /** Optional inbound frames (TCP/UDP bearers). RF stubs ignore. */
+    fun attachInbound(handler: (ByteArray) -> Unit) {}
 }

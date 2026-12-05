@@ -6,7 +6,9 @@ import javax.inject.Singleton
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.network.MeshPreferences
+import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.network.ReticulumBridge
+import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.routing.PathSelector
 import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
@@ -29,6 +31,7 @@ class DraftQueue @Inject constructor(
     private val reticulum: ReticulumBridge,
     private val keys: KeyManager,
     private val preferences: MeshPreferences,
+    private val tracker: MixCapableTracker,
 ) {
     private val mutex = Mutex()
 
@@ -71,19 +74,37 @@ class DraftQueue @Inject constructor(
     private suspend fun trySend(id: Long, profile: RoutingProfile, wire: ByteArray) {
         when (profile) {
             RoutingProfile.MAX_PRIVACY -> {
-                val path = pathSelector.select(profile, emptyList())
+                val candidates = tracker.mixSet().map { peer ->
+                    val idHex = peer.meshId.joinToString("") { b -> "%02x".format(b) }
+                    PathSelector.CandidateHop(
+                        peer = peer,
+                        inboundBearer = if (peer.interfaceIsRf) BearerType.WIFI_LAN else BearerType.INTERNET_TCP,
+                        estimatedRttMs = 50L,
+                        loopFailRate = 0.0,
+                        geographicRegion = peer.jurisdiction ?: "UN",
+                        rfNeighbourhood = idHex,
+                        inviteLineage = idHex,
+                    )
+                }
+                val path = pathSelector.select(profile, candidates)
                 if (path is AppResult.Failure) {
                     messages.mark(id, MessageRepository.STATUS_QUEUED)
                     return
                 }
-                val hops = emptyList<SphinxLayer.MixHop>()
+                val hops = (path as AppResult.Success).value.hops.map { hop ->
+                    SphinxLayer.MixHop(
+                        publicKey = hop.peer.mixPublicKey,
+                        destinationHash = hop.peer.meshId.copyOf(SphinxLayer.DEST_LEN),
+                        delayBucket = 0,
+                    )
+                }
                 if (hops.size != SphinxLayer.HOPS) {
                     messages.mark(id, MessageRepository.STATUS_QUEUED)
                     return
                 }
                 when (val pkt = sphinx.wrap(hops, wire)) {
                     is AppResult.Success -> {
-                        reticulum.send(ByteArray(16), pkt.value.payload)
+                        reticulum.send(hops.first().destinationHash, sphinx.encode(pkt.value))
                         messages.mark(id, MessageRepository.STATUS_SENT)
                     }
                     is AppResult.Failure -> messages.mark(id, MessageRepository.STATUS_QUEUED)

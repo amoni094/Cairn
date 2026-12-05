@@ -26,6 +26,44 @@ class BearerManager(
         _state.value = ConnectionState.OFFLINE
     }
 
+    fun attachInbound(handler: (ByteArray) -> Unit) {
+        bearers.forEach { it.attachInbound(handler) }
+    }
+
+    /**
+     * Fan-out to every bearer that reports up. Returns how many accepted the
+     * frame. A stub that is "up" but cannot send returns false (not counted).
+     */
+    suspend fun sendOnAll(destination: ByteArray, payload: ByteArray): Int {
+        var accepted = 0
+        for (bearer in bearers) {
+            if (!bearer.isUp.value) continue
+            if (bearer.type == BearerType.TOR_AU) continue
+            if (runCatching { bearer.send(destination, payload) }.getOrDefault(false)) {
+                accepted += 1
+            }
+        }
+        return accepted
+    }
+
+    /**
+     * Fail-over send: one bearer only, Balanced order internet > WiFi-LAN > BLE > WiFi-Direct.
+     * Never transmits the same payload twice.
+     */
+    suspend fun send(destination: ByteArray, payload: ByteArray): Boolean {
+        val order = BALANCED_PRIORITY
+        val up = bearers
+            .filter { it.isUp.value && it.type != BearerType.TOR_AU }
+            .sortedBy { b ->
+                val i = order.indexOf(b.type)
+                if (i < 0) Int.MAX_VALUE else i
+            }
+        for (b in up) {
+            if (runCatching { b.send(destination, payload) }.getOrDefault(false)) return true
+        }
+        return false
+    }
+
     fun upBearers(): List<BearerType> = bearers.filter { it.isUp.value }.map { it.type }
 
     fun refresh() {
@@ -35,5 +73,15 @@ class BearerManager(
             up.any { it.isRf } -> ConnectionState.CONNECTED
             else -> ConnectionState.SEARCHING
         }
+    }
+
+    companion object {
+        private val BALANCED_PRIORITY = listOf(
+            BearerType.TOR_NON_AU,
+            BearerType.INTERNET_TCP,
+            BearerType.WIFI_LAN,
+            BearerType.BLE,
+            BearerType.WIFI_DIRECT,
+        )
     }
 }

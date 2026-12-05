@@ -120,8 +120,13 @@ internal class JvmDatabase(
 
     fun query(sql: String, bind: (PreparedStatement) -> Unit = {}): ResultSet {
         val ps = connection.prepareStatement(sql)
-        bind(ps)
-        return ps.executeQuery()
+        try {
+            bind(ps)
+            return ClosingResultSet(ps.executeQuery(), ps)
+        } catch (t: Throwable) {
+            ps.close()
+            throw t
+        }
     }
 
     fun update(sql: String, bind: (PreparedStatement) -> Unit = {}): Int {
@@ -148,5 +153,18 @@ internal class JvmDatabase(
     companion object {
         private const val TAG = "JvmDatabase"
         private const val PASSPHRASE_BYTES = 32
+    }
+
+    private class ClosingResultSet(
+        private val rs: ResultSet,
+        private val ps: PreparedStatement,
+    ) : ResultSet by rs {
+        override fun close() {
+            try {
+                rs.close()
+            } finally {
+                ps.close()
+            }
+        }
     }
 }

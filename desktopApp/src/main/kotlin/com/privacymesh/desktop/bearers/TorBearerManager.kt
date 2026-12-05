@@ -22,7 +22,7 @@ class TorBearerManager(
     private val controlHost: String = DEFAULT_HOST,
     private val controlPort: Int = DEFAULT_CONTROL_PORT,
 ) : Bearer {
-    override val type: BearerType = BearerType.TOR
+    override val type: BearerType = BearerType.TOR_NON_AU
 
     private val _isUp = MutableStateFlow(false)
     override val isUp: StateFlow<Boolean> = _isUp.asStateFlow()

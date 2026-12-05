@@ -1,0 +1,56 @@
+package com.privacymesh.core.network
+
+import javax.inject.Inject
+import javax.inject.Singleton
+
+import com.privacymesh.core.crypto.KeyManager
+import com.privacymesh.core.crypto.ReplayCache
+import com.privacymesh.core.crypto.SphinxLayer
+import com.privacymesh.core.util.AppResult
+import com.privacymesh.core.util.wipe
+
+/**
+ * Inbound mix pipeline. Failures (bad MAC, replay, low-order point) are
+ * dropped silently — never propagated as errors that would leak timing.
+ *
+ * Order: replay tag from DH only → [ReplayCache.seen] → [SphinxLayer.processHop]
+ * → [ReplayCache.checkAndRemember] on success (losers of the race drop) → forward.
+ */
+@Singleton
+class InboundPacketHandler @Inject constructor(
+    private val sphinx: SphinxLayer,
+    private val replay: ReplayCache,
+    private val keys: KeyManager,
+    private val reticulum: ReticulumBridge,
+) {
+    suspend fun handle(raw: ByteArray) {
+        val packet = sphinx.decode(raw) ?: return
+        val priv = when (val r = keys.identityX25519Private()) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> return
+        }
+        try {
+            val tag = sphinx.replayTag(priv, packet.alpha) ?: return
+            val epoch = epochDay()
+            if (replay.seen(tag, epoch)) return
+            when (val peeled = sphinx.processHop(priv, packet)) {
+                is AppResult.Failure -> return
+                is AppResult.Success -> {
+                    if (replay.checkAndRemember(tag, epoch)) return
+                    val us = keys.meshId().getOrNull()
+                    try {
+                        val dest = peeled.value.nextDestination
+                        if (us != null && dest.contentEquals(us)) return
+                        reticulum.send(dest, sphinx.encode(peeled.value.packet))
+                    } finally {
+                        us?.wipe()
+                    }
+                }
+            }
+        } finally {
+            priv.wipe()
+        }
+    }
+
+    private fun epochDay(): Long = System.currentTimeMillis() / 86_400_000L
+}

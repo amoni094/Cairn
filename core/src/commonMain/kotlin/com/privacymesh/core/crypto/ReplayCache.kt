@@ -56,6 +56,24 @@ class ReplayCache @Inject constructor(
         }
     }
 
+    /** True if [tag] was already recorded. Records it otherwise. Atomic under [mutex]. */
+    suspend fun checkAndRemember(tag: ByteArray, epoch: Long): Boolean = withContext(Dispatchers.IO) {
+        mutex.withLock {
+            if (bloomMaybe(tag) && dao.tagsForEpoch(epoch).any { it.constantTimeEquals(tag) }) {
+                return@withLock true
+            }
+            bloomInsert(tag)
+            dao.insert(
+                ReplayTagEntity(
+                    tagHash = tag.copyOf(),
+                    epoch = epoch,
+                    insertedAt = System.currentTimeMillis(),
+                ),
+            )
+            false
+        }
+    }
+
     /**
      * Only [KeyManager.rotateIdentity] may call this.
      */

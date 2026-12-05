@@ -14,7 +14,9 @@ import androidx.core.content.ContextCompat
 import com.privacymesh.R
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.ReplayCache
+import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.db.AppDatabase
+import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.SecureLog
 import dagger.hilt.android.AndroidEntryPoint
@@ -24,7 +26,6 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.launch
 
 /**
@@ -41,6 +42,7 @@ class MeshDaemon : Service() {
     @Inject lateinit var database: AppDatabase
     @Inject lateinit var preferences: MeshPreferences
     @Inject lateinit var replayCache: ReplayCache
+    @Inject lateinit var inbound: InboundPacketHandler
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var restartAttempt = 0
@@ -75,15 +77,19 @@ class MeshDaemon : Service() {
     }
 
     override fun onDestroy() {
-        super.onDestroy()
-        // onDestroy runs on main thread; use NonCancellable to flush without blocking.
-        scope.launch(NonCancellable) {
-            runCatching { bearers.stopAll() }
-            reticulum.shutdown()
-            database.wipeWal()
-            keyManager.wipeSessionKeys()
+        val cleanup = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+        cleanup.launch {
+            try {
+                runCatching { bearers.stopAll() }
+                reticulum.shutdown()
+                database.wipeWal()
+                keyManager.wipeSessionKeys()
+            } finally {
+                cleanup.coroutineContext[kotlinx.coroutines.Job]?.cancel()
+            }
         }
         scope.cancel()
+        super.onDestroy()
     }
 
     private suspend fun bootWithBackoff() {
@@ -92,6 +98,18 @@ class MeshDaemon : Service() {
             val started = runCatching {
                 reticulum.start()
                 replayCache.warmup()
+                reticulum.onPacketReceived = { raw ->
+                    scope.launch { inbound.handle(raw) }
+                }
+                reticulum.onAnnounceReceived = { raw ->
+                    scope.launch { announces.onAnnounce(raw, BearerType.WIFI_LAN) }
+                }
+                bearers.attachInbound { raw ->
+                    scope.launch {
+                        if (raw.size == SphinxLayer.WIRE_LEN) inbound.handle(raw)
+                        else announces.onAnnounce(raw, BearerType.WIFI_LAN)
+                    }
+                }
                 bearers.startAll()
                 reticulum.announce()
             }

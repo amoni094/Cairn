@@ -14,6 +14,7 @@ import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import com.privacymesh.R
+import com.privacymesh.core.sos.SosManager
 import com.privacymesh.ui.theme.MeshDanger
 
 /**
@@ -34,11 +35,16 @@ fun SOSButton(
             .size(64.dp)
             .pointerInput(Unit) {
                 detectTapGestures(
-                    onLongPress = { onActivate() },
                     onPress = {
                         onPressStart()
-                        tryAwaitRelease()
-                        onPressEnd()
+                        val start = System.currentTimeMillis()
+                        val released = tryAwaitRelease()
+                        val held = (System.currentTimeMillis() - start).toInt()
+                        if (released && held >= SosManager.HOLD_MS) {
+                            onActivate()
+                        } else {
+                            onPressEnd()
+                        }
                     },
                 )
             },

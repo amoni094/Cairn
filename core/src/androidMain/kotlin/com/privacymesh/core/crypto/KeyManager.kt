@@ -192,8 +192,19 @@ actual class KeyManager actual constructor(
         if (!file.delete() && file.exists()) {
             return AppResult.Failure("could not delete identity blob")
         }
-        SecureLog.i(TAG) { "identity rotated" }
-        return AppResult.Success(Unit)
+        val fresh = ByteArray(IdentityDerivation.SEED_BYTES)
+        SecureRandom().nextBytes(fresh)
+        return try {
+            when (val w = wrap(fresh, file)) {
+                is AppResult.Failure -> w
+                is AppResult.Success -> {
+                    SecureLog.i(TAG) { "identity rotated" }
+                    AppResult.Success(Unit)
+                }
+            }
+        } finally {
+            fresh.wipe()
+        }
     }
 
     companion object {

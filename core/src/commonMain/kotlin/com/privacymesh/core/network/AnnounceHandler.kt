@@ -3,6 +3,8 @@ package com.privacymesh.core.network
 import javax.inject.Inject
 import javax.inject.Singleton
 
+import com.privacymesh.core.db.dao.ConversationDao
+import com.privacymesh.core.crypto.Curve25519
 import com.privacymesh.core.db.dao.PeerDao
 import com.privacymesh.core.db.entities.PeerEntity
 import com.privacymesh.core.routing.BearerType
@@ -29,6 +31,7 @@ import kotlinx.coroutines.withContext
 class AnnounceHandler @Inject constructor(
     private val tracker: MixCapableTracker,
     private val peerDao: PeerDao,
+    private val conversationDao: ConversationDao,
 ) {
     suspend fun onAnnounce(raw: ByteArray, bearer: BearerType) = withContext(Dispatchers.Default) {
         val parsed = parse(raw, bearer) ?: return@withContext
@@ -43,6 +46,9 @@ class AnnounceHandler @Inject constructor(
                 lastSeen = parsed.lastSeenMs,
             ),
         )
+        conversationDao.byPeer(parsed.meshId)?.let { existing ->
+            conversationDao.update(existing.copy(peerX25519PublicKey = parsed.mixPublicKey.copyOf()))
+        }
         SecureLog.d("AnnounceHandler") {
             "announce bearer=${bearer.name} mix=${parsed.isMixCapable} " +
                 "internet=${parsed.isInternetCapable} jurisdiction=${parsed.jurisdiction}"
@@ -56,6 +62,8 @@ class AnnounceHandler @Inject constructor(
         val flags = raw[FLAGS_OFFSET].toInt() and 0xFF
         val isMix = flags and 0x01 != 0
         val isInternet = flags and 0x02 != 0
+        if (meshId.all { it == 0.toByte() }) return null
+        if (Curve25519.isLowOrder(mixPk)) return null
 
         var jurisdiction: String? = null
         var relayPublicKey: ByteArray? = null
@@ -77,6 +85,7 @@ class AnnounceHandler @Inject constructor(
             } else null
             relayPublicKey = raw.copyOfRange(jEnd, jEnd + RELAY_PK_LEN)
             if (relayPublicKey.all { it == 0.toByte() }) relayPublicKey = null
+            if (relayPublicKey != null && Curve25519.isLowOrder(relayPublicKey)) return null
         }
 
         return MixCapablePeer(

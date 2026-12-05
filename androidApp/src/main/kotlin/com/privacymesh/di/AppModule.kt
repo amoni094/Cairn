@@ -83,8 +83,11 @@ object AppModule {
 
     @Provides
     @Singleton
-    fun sosTransmitter(reticulum: ReticulumBridge, dialer: EmergencyDialer): SosTransmitter =
-        SosTransmitter(reticulum, dialer)
+    fun sosTransmitter(
+        reticulum: ReticulumBridge,
+        bearers: BearerManager,
+        dialer: EmergencyDialer,
+    ): SosTransmitter = SosTransmitter(reticulum, bearers, dialer)
 
     @Provides
     @Singleton

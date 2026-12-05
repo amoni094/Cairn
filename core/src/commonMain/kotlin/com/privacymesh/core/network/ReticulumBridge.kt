@@ -29,6 +29,26 @@ class ReticulumBridge(
 
     private var native: RnsNative? = null
 
+    private val rateLock = Any()
+    @Volatile private var windowStartMs = 0L
+    private var windowCount = 0
+
+    /** Inbound sphinx frames (librns callback or bearer demux). Silent no-op if unset. */
+    @Volatile var onPacketReceived: ((ByteArray) -> Unit)? = null
+
+    /** Inbound announce frames. Silent no-op if unset. */
+    @Volatile var onAnnounceReceived: ((ByteArray) -> Unit)? = null
+
+    fun dispatchPacket(raw: ByteArray) {
+        if (!admit()) return
+        onPacketReceived?.invoke(raw)
+    }
+
+    fun dispatchAnnounce(raw: ByteArray) {
+        if (!admit()) return
+        onAnnounceReceived?.invoke(raw)
+    }
+
     fun start(): AppResult<Unit> {
         if (isLowRam) {
             SecureLog.w(TAG, "low-RAM: librns disabled, client-only stub")
@@ -51,6 +71,7 @@ class ReticulumBridge(
     }
 
     fun send(dest: ByteArray, payload: ByteArray): AppResult<Unit> {
+        if (!admit()) return AppResult.Failure("rate limited")
         if (dest.size > DEST_MAX || payload.size > PAYLOAD_MAX) {
             return AppResult.Failure("JNA length exceeds MTU")
         }
@@ -70,10 +91,24 @@ class ReticulumBridge(
         native = null
     }
 
+    private fun admit(): Boolean {
+        val now = System.currentTimeMillis()
+        synchronized(rateLock) {
+            if (now - windowStartMs >= RATE_WINDOW_MS) {
+                windowStartMs = now
+                windowCount = 0
+            }
+            windowCount += 1
+            return windowCount <= RATE_MAX
+        }
+    }
+
     companion object {
         private const val TAG = "ReticulumBridge"
         private const val DEST_MAX = 16
         private const val PAYLOAD_MAX = 512
         private const val DEFAULT_GOMEMLIMIT_BYTES = 64L * 1024L * 1024L
+        private const val RATE_WINDOW_MS = 1_000L
+        private const val RATE_MAX = 64
     }
 }

@@ -60,6 +60,9 @@ class SosManager(
      * After the hold-confirm UI. Refuses missing or all-zero [meshId].
      */
     suspend fun confirmAndStart(meshId: ByteArray): AppResult<Unit> {
+        if (!_state.value.awaitingConfirm) {
+            return AppResult.Failure("SOS requires ${HOLD_MS}ms hold")
+        }
         if (meshId.size != MESH_ID_LEN || meshId.all { it == 0.toByte() }) {
             return AppResult.Failure("refusing SOS with missing mesh identity")
         }

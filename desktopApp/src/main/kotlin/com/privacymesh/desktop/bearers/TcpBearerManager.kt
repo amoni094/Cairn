@@ -42,6 +42,11 @@ class TcpBearerManager(
     private var scope: CoroutineScope? = null
     private var server: ServerSocket? = null
     private var multicast: MulticastSocket? = null
+    @Volatile private var inbound: ((ByteArray) -> Unit)? = null
+
+    override fun attachInbound(handler: (ByteArray) -> Unit) {
+        inbound = handler
+    }
 
     override suspend fun start() = withContext(Dispatchers.IO) {
         if (scope != null) return@withContext
@@ -96,7 +101,7 @@ class TcpBearerManager(
                     val buf = ByteArray(MAX_FRAME_BYTES)
                     val n = client.getInputStream().read(buf)
                     if (n > 0) {
-                        SecureLog.d(TAG) { "accepted LAN frame" }
+                        inbound?.invoke(buf.copyOf(n))
                     }
                 }
             } catch (_: SocketTimeoutException) {

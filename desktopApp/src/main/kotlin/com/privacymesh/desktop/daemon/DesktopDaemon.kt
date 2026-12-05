@@ -1,9 +1,13 @@
 package com.privacymesh.desktop.daemon
 
 import com.privacymesh.core.crypto.KeyManager
+import com.privacymesh.core.crypto.ReplayCache
+import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.network.AnnounceHandler
 import com.privacymesh.core.network.BearerManager
+import com.privacymesh.core.network.InboundPacketHandler
 import com.privacymesh.core.network.ReticulumBridge
+import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.util.SecureLog
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -20,6 +24,8 @@ class DesktopDaemon(
     private val bearers: BearerManager,
     private val announces: AnnounceHandler,
     private val keys: KeyManager,
+    private val replayCache: ReplayCache,
+    private val inbound: InboundPacketHandler,
 ) {
     private var scope: CoroutineScope? = null
 
@@ -28,7 +34,21 @@ class DesktopDaemon(
         val started = CoroutineScope(SupervisorJob() + Dispatchers.Default)
         scope = started
         reticulum.start()
+        runCatching { replayCache.warmup() }
+        reticulum.onPacketReceived = { raw ->
+            started.launch { inbound.handle(raw) }
+        }
+        reticulum.onAnnounceReceived = { raw ->
+            started.launch { announces.onAnnounce(raw, BearerType.WIFI_LAN) }
+        }
+        bearers.attachInbound { raw ->
+            started.launch {
+                if (raw.size == SphinxLayer.WIRE_LEN) inbound.handle(raw)
+                else announces.onAnnounce(raw, BearerType.WIFI_LAN)
+            }
+        }
         bearers.startAll()
+        reticulum.announce()
         started.launch {
             SecureLog.i(TAG) { "desktop daemon running" }
         }

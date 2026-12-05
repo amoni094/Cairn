@@ -26,6 +26,7 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.privacymesh.R
 import com.privacymesh.core.sos.SosManager
+import com.privacymesh.ui.components.SOSButton
 import com.privacymesh.ui.theme.MeshDanger
 import com.privacymesh.viewmodel.SosViewModel
 
@@ -62,18 +63,11 @@ fun SOSScreen(
                 Text(stringResource(R.string.sos_cancel_active))
             }
         } else {
-            Button(
-                onClick = {
-                    // Physical hold time is not enforced here (physical hold needs
-                    // pointerInput in a future phase). The confirmation dialog below
-                    // is the safety gate: user must explicitly confirm before SOS fires.
-                    vm.beginHold()
-                    vm.updateHold(SosManager.HOLD_MS)
-                },
-                colors = ButtonDefaults.buttonColors(containerColor = Color.Black),
-            ) {
-                Text(stringResource(R.string.sos_hold_hint))
-            }
+            SOSButton(
+                onPressStart = { vm.beginHold() },
+                onPressEnd = { vm.cancelHold() },
+                onActivate = { vm.updateHold(SosManager.HOLD_MS) },
+            )
             TextButton(onClick = onBack) { Text(stringResource(R.string.sos_cancel), color = Color.White) }
         }
         Spacer(Modifier.height(16.dp))
