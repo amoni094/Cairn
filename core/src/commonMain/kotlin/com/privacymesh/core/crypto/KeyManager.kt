@@ -79,6 +79,9 @@ expect class KeyManager(nacl: NaclBridge, filesDirPath: String) {
     /**
      * Delete the identity seed blob so the next unwrap generates a new seed.
      * Registered rotation listeners (replay-cache wipe) run after a successful rotation.
+     *
+     * Identity rotation breaks linkability to past announces but does not unlink
+     * old announces already recorded by passive observers.
      */
     suspend fun rotateIdentity(): AppResult<Unit>
 }

@@ -62,6 +62,17 @@ final class VpnManager: ObservableObject {
         statusText = "Disconnecting"
     }
 
+    /// Identity rotation breaks linkability to past announces but does not unlink
+    /// old announces already recorded by passive observers.
+    func rotateIdentity() {
+        IdentityStore.rotateIdentity()
+        if isConnected || isConnecting {
+            disconnect()
+            connect()
+        }
+        statusText = "Identity rotated"
+    }
+
     private func ensureManager(then: @escaping (NETunnelProviderManager?) -> Void) {
         if let manager {
             then(manager)

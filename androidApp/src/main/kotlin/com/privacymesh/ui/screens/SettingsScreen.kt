@@ -7,6 +7,7 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -19,6 +20,9 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -42,6 +46,7 @@ fun SettingsScreen(
     val torBridge by vm.torBridge.collectAsStateWithLifecycle()
     val mailbox by vm.mailbox.collectAsStateWithLifecycle()
     val internetRelay by vm.internetRelay.collectAsStateWithLifecycle()
+    var confirmRotate by remember { mutableStateOf(false) }
     Scaffold(
         topBar = {
             TopAppBar(
@@ -90,7 +95,37 @@ fun SettingsScreen(
             ToggleRow(stringResource(R.string.settings_tor_bridge), torBridge, vm::setTorBridge)
             ToggleRow(stringResource(R.string.settings_mailbox), mailbox, vm::setMailbox)
             ToggleRow(stringResource(R.string.settings_internet_relay), internetRelay, vm::setInternetRelay)
+            HorizontalDivider()
+            ListItem(
+                headlineContent = { Text(stringResource(R.string.settings_rotate_identity)) },
+                supportingContent = { Text(stringResource(R.string.settings_rotate_identity_hint)) },
+                trailingContent = {
+                    TextButton(onClick = { confirmRotate = true }) {
+                        Text(stringResource(R.string.settings_rotate_identity))
+                    }
+                },
+            )
         }
+    }
+    if (confirmRotate) {
+        AlertDialog(
+            onDismissRequest = { confirmRotate = false },
+            title = { Text(stringResource(R.string.settings_rotate_identity)) },
+            text = { Text(stringResource(R.string.settings_rotate_identity_confirm)) },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        confirmRotate = false
+                        vm.rotateIdentity()
+                    },
+                ) { Text(stringResource(R.string.settings_rotate_identity_continue)) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmRotate = false }) {
+                    Text(stringResource(R.string.settings_rotate_identity_cancel))
+                }
+            },
+        )
     }
 }
 

@@ -8,12 +8,15 @@ import androidx.compose.material.TopAppBar
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.routing.RoutingProfile
+import com.privacymesh.desktop.daemon.DesktopDaemon
 import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 
@@ -27,6 +30,8 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAdvanced: () -> Unit) {
     val mailbox by prefs.mailbox.collectAsState(initial = false)
     val internetRelay by prefs.internetRelay.collectAsState(initial = false)
     val scope = rememberCoroutineScope()
+    val daemon = remember { GlobalContext.get().get<DesktopDaemon>() }
+    var confirmRotate by remember { mutableStateOf(false) }
 
     Column {
         TopAppBar(title = { Text("Settings") })
@@ -57,5 +62,27 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAdvanced: () -> Unit) {
             onClick = onOpenAdvanced,
             modifier = Modifier.padding(8.dp),
         ) { Text("Advanced Config") }
+        Button(
+            onClick = { confirmRotate = true },
+            modifier = Modifier.padding(8.dp),
+        ) { Text("Rotate Identity") }
+        if (confirmRotate) {
+            androidx.compose.material.AlertDialog(
+                onDismissRequest = { confirmRotate = false },
+                title = { Text("Rotate Identity") },
+                text = {
+                    Text("This will generate a new mesh identity. Your contacts will need to re-discover you. Continue?")
+                },
+                confirmButton = {
+                    Button(onClick = {
+                        confirmRotate = false
+                        scope.launch { daemon.rotateIdentity() }
+                    }) { Text("Continue") }
+                },
+                dismissButton = {
+                    Button(onClick = { confirmRotate = false }) { Text("Cancel") }
+                },
+            )
+        }
     }
 }

@@ -19,6 +19,11 @@
     <string name="settings_mailbox">Rendezvous mailbox</string>
     <string name="settings_internet_relay">Act as internet relay (Profile 3)</string>
     <string name="settings_routing_profile">Routing profile</string>
+    <string name="settings_rotate_identity">Rotate Identity</string>
+    <string name="settings_rotate_identity_hint">Identity rotation breaks linkability to past announces but does not unlink old announces already recorded by passive observers.</string>
+    <string name="settings_rotate_identity_confirm">This will generate a new mesh identity. Your contacts will need to re-discover you. Continue?</string>
+    <string name="settings_rotate_identity_continue">Continue</string>
+    <string name="settings_rotate_identity_cancel">Cancel</string>
     <string name="conn_searching">Searching for peers</string>
     <string name="conn_connected">Mesh connected</string>
     <string name="conn_offline">No bearers available</string>

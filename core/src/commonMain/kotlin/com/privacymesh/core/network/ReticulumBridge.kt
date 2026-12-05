@@ -1,5 +1,6 @@
 package com.privacymesh.core.network
 
+import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
 import com.sun.jna.Library
@@ -40,7 +41,7 @@ class ReticulumBridge(
 
     fun dispatchPacket(raw: ByteArray) {
         if (!admitInbound()) return
-        onPacketReceived?.invoke(raw)
+        onPacketReceived?.invoke(SphinxLayer.unpadIncoming(raw))
     }
 
     fun dispatchAnnounce(raw: ByteArray) {
@@ -71,11 +72,12 @@ class ReticulumBridge(
 
     fun send(dest: ByteArray, payload: ByteArray): AppResult<Unit> {
         if (!admitSend()) return AppResult.Failure("rate limited")
-        if (dest.size > DEST_MAX || payload.size > PAYLOAD_MAX) {
+        val framed = SphinxLayer.padOutgoing(payload)
+        if (dest.size > DEST_MAX || framed.size > PAYLOAD_MAX) {
             return AppResult.Failure("JNA length exceeds MTU")
         }
         val n = native ?: return AppResult.Failure("librns not loaded")
-        val rc = n.rns_send(dest, dest.size, payload, payload.size)
+        val rc = n.rns_send(dest, dest.size, framed, framed.size)
         return if (rc == 0) AppResult.Success(Unit) else AppResult.Failure("rns_send failed")
     }
 
@@ -115,7 +117,7 @@ class ReticulumBridge(
     companion object {
         private const val TAG = "ReticulumBridge"
         private const val DEST_MAX = 16
-        private const val PAYLOAD_MAX = 512
+        private const val PAYLOAD_MAX = SphinxLayer.MAX_PADDED_FRAME
         private const val DEFAULT_GOMEMLIMIT_BYTES = 64L * 1024L * 1024L
         private const val RATE_WINDOW_MS = 1_000L
         private const val RATE_MAX = 64

@@ -1,5 +1,6 @@
 package com.privacymesh.core.network
 
+import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.network.bearers.Bearer
 import com.privacymesh.core.routing.BearerType
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -33,7 +34,7 @@ class BearerManager(
     }
 
     fun attachInbound(handler: (ByteArray) -> Unit) {
-        bearers.forEach { it.attachInbound(handler) }
+        bearers.forEach { it.attachInbound { raw -> handler(SphinxLayer.unpadIncoming(raw)) } }
     }
 
     fun getBearer(type: BearerType): Bearer? = bearers.firstOrNull { it.type == type }
@@ -83,7 +84,7 @@ class BearerManager(
         bearers.filter { it.isUp.value && it.canSend && it.type != BearerType.TOR_AU }
 
     private suspend fun trySend(bearer: Bearer, destination: ByteArray, payload: ByteArray): Boolean =
-        runCatching { bearer.send(destination, payload) }.getOrDefault(false)
+        runCatching { bearer.send(destination, SphinxLayer.padOutgoing(payload)) }.getOrDefault(false)
 
     companion object {
         private val BALANCED_PRIORITY = listOf(

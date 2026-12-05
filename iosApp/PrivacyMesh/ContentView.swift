@@ -2,6 +2,7 @@ import SwiftUI
 
 struct ContentView: View {
     @StateObject private var vpn = VpnManager()
+    @State private var confirmRotate = false
 
     var body: some View {
         NavigationStack {
@@ -41,11 +42,24 @@ struct ContentView: View {
                     .foregroundStyle(.red)
                     .frame(minHeight: 20)
 
+                Button("Rotate Identity") { confirmRotate = true }
+                    .padding(.horizontal, 40)
+
                 Spacer()
             }
             .padding()
             .navigationTitle("PrivacyMesh")
             .onAppear { vpn.refresh() }
+            .confirmationDialog(
+                "Rotate Identity",
+                isPresented: $confirmRotate,
+                titleVisibility: .visible
+            ) {
+                Button("Continue", role: .destructive) { vpn.rotateIdentity() }
+                Button("Cancel", role: .cancel) {}
+            } message: {
+                Text("This will generate a new mesh identity. Your contacts will need to re-discover you. Continue?")
+            }
         }
     }
 }
