@@ -61,6 +61,9 @@ expect class KeyManager(nacl: NaclBridge, filesDirPath: String) {
      */
     suspend fun meshId(): AppResult<ByteArray>
 
+    /** 32-byte identity seed. Caller MUST wipe. */
+    suspend fun identitySeed(): AppResult<ByteArray>
+
     /**
      * 32-byte SQLCipher passphrase. Fail hard if unwrap fails — never return zeros.
      * Wipe after opening the database.

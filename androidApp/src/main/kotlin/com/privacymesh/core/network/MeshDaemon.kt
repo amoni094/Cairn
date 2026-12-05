@@ -27,6 +27,7 @@ import com.privacymesh.core.routing.RoutingProfileState
 import com.privacymesh.core.routing.RoutingTable
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
+import com.privacymesh.core.util.wipe
 import io.ktor.client.HttpClient
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
@@ -226,12 +227,19 @@ class MeshDaemon : Service() {
     }
 
     private suspend fun sendSignedAnnounce() {
-        val payload = announces.buildSigned(
-            keys = keyManager,
-            isMixCapable = true,
-            isInternetCapable = false,
-        ) ?: return
-        bearers.sendOnAll(ByteArray(16), payload)
+        val seed = keyManager.identitySeed().getOrNull() ?: return
+        try {
+            val mixPk = keyManager.mixX25519Public()
+            val day = AnnounceHandler.epochDay()
+            val payload = announces.buildV3(seed, mixPk, day)
+            bearers.sendOnAll(ByteArray(16), payload)
+            if (preferences.internetRelay.first()) {
+                val relayPk = keyManager.identityX25519Public().getOrNull() ?: mixPk
+                bearers.sendOnAll(ByteArray(16), announces.buildV3ExitAdvert(seed, relayPk, day))
+            }
+        } finally {
+            seed.wipe()
+        }
         reticulum.announce()
     }
 

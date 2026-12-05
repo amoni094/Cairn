@@ -7,7 +7,7 @@ import androidx.room.migration.Migration
 import androidx.sqlite.db.SupportSQLiteDatabase
 import com.privacymesh.core.db.ProfileConverters
 
-/** Room schema v2. Migrations are explicit; never destructive. */
+/** Room schema v3. Migrations are explicit; never destructive. */
 @Database(
     entities = [
         RoomConversation::class,
@@ -15,7 +15,7 @@ import com.privacymesh.core.db.ProfileConverters
         RoomPeer::class,
         RoomReplayTag::class,
     ],
-    version = 2,
+    version = 3,
     exportSchema = true,
 )
 @TypeConverters(ProfileConverters::class)
@@ -31,6 +31,14 @@ abstract class PrivacyMeshRoom : RoomDatabase() {
                 db.execSQL(
                     "ALTER TABLE conversations ADD COLUMN peer_x25519_public_key BLOB",
                 )
+            }
+        }
+
+        val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+            override fun migrate(db: SupportSQLiteDatabase) {
+                db.execSQL("ALTER TABLE conversations ADD COLUMN identity_x25519 BLOB")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN routing_mesh_id BLOB")
+                db.execSQL("ALTER TABLE conversations ADD COLUMN sign_public_key BLOB")
             }
         }
     }

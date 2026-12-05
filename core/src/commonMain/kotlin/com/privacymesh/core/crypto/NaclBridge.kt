@@ -41,6 +41,10 @@ class NaclBridge @Inject constructor() {
         fun crypto_scalarmult_curve25519_base(q: ByteArray, n: ByteArray): Int
         fun crypto_sign_ed25519_pk_to_curve25519(x25519Pk: ByteArray, ed25519Pk: ByteArray): Int
         fun crypto_sign_ed25519_sk_to_curve25519(x25519Sk: ByteArray, ed25519Sk: ByteArray): Int
+        fun crypto_core_ed25519_scalar_reduce(out: ByteArray, in64: ByteArray)
+        fun crypto_core_ed25519_scalar_add(out: ByteArray, x: ByteArray, y: ByteArray): Int
+        fun crypto_scalarmult_ed25519_base_noclamp(out: ByteArray, scalar: ByteArray): Int
+        fun crypto_core_ed25519_is_valid_point(p: ByteArray): Int
         fun sodium_memzero(pnt: Pointer, len: Int)
     }
 
@@ -48,9 +52,12 @@ class NaclBridge @Inject constructor() {
     val isAvailable: Boolean
         get() = native != null
 
-    /** True when libsodium can check Ed25519 announce signatures. */
     val canVerifyAnnounces: Boolean
-        get() = isAvailable
+        get() = true
+
+    private val allowFallback: Boolean =
+        System.getProperty("com.privacymesh.enable-libsodium-fallback", "true") == "true" ||
+            System.getenv("ENABLE_LIBSODIUM_FALLBACK") == "1"
 
     @Volatile
     private var native: Sodium? = null
@@ -188,16 +195,64 @@ class NaclBridge @Inject constructor() {
     fun ed25519Verify(message: ByteArray, signature: ByteArray, publicKey: ByteArray): Boolean {
         if (signature.size != 64 || publicKey.size != 32) return false
         val n = native
-        if (n == null) {
-            stub("ed25519Verify")
+        if (n != null) {
+            val ok = runCatching {
+                n.crypto_sign_ed25519_verify_detached(
+                    signature,
+                    message,
+                    message.size.toLong(),
+                    publicKey,
+                ) == 0
+            }.getOrDefault(false)
+            if (ok) return true
+        }
+        if (!allowFallback) {
+            if (n == null) stub("ed25519Verify")
             return false
         }
-        return n.crypto_sign_ed25519_verify_detached(
-            signature,
-            message,
-            message.size.toLong(),
-            publicKey,
-        ) == 0
+        return Ed25519.verify(publicKey, signature, message)
+    }
+
+    fun ed25519ScalarReduce(in64: ByteArray): ByteArray {
+        val n = native
+        if (n != null) {
+            val out = ByteArray(32)
+            val ok = runCatching {
+                n.crypto_core_ed25519_scalar_reduce(out, in64)
+                true
+            }.getOrDefault(false)
+            if (ok) return out
+        }
+        return Ed25519.scalarReduce(in64)
+    }
+
+    fun ed25519ScalarAdd(x: ByteArray, y: ByteArray): ByteArray {
+        val n = native
+        if (n != null) {
+            val out = ByteArray(32)
+            val ok = runCatching { n.crypto_core_ed25519_scalar_add(out, x, y) == 0 }.getOrDefault(false)
+            if (ok) return out
+        }
+        return Ed25519.scalarAdd(x, y)
+    }
+
+    fun scalarmultEd25519BaseNoclamp(scalar: ByteArray): ByteArray {
+        val n = native
+        if (n != null) {
+            val out = ByteArray(32)
+            val ok = runCatching { n.crypto_scalarmult_ed25519_base_noclamp(out, scalar) == 0 }.getOrDefault(false)
+            if (ok) return out
+        }
+        return Ed25519.scalarmultBaseNoclamp(scalar)
+    }
+
+    fun isValidEd25519Point(p: ByteArray): Boolean {
+        val n = native
+        if (n != null) {
+            val rc = runCatching { n.crypto_core_ed25519_is_valid_point(p) }.getOrNull()
+            if (rc != null) return rc == 1
+        }
+        return Ed25519.isValidPoint(p)
     }
 
     private fun stub(op: String) {

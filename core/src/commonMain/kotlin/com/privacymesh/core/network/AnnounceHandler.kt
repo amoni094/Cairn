@@ -4,6 +4,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 import com.privacymesh.core.crypto.Curve25519
+import com.privacymesh.core.crypto.Ed25519
 import com.privacymesh.core.crypto.IdentityDerivation
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.NaclBridge
@@ -45,9 +46,31 @@ class AnnounceHandler @Inject constructor(
 ) {
     private val lastSeen = ConcurrentHashMap<String, Long>()
     private val counts = ConcurrentHashMap<String, Int>()
+    private val tofuPins = ConcurrentHashMap<String, TofuPin>()
+    private val tofuByEpochPk = ConcurrentHashMap<String, TofuPin>()
+
+    @Volatile
+    private var tofuIndexDay: Int = Int.MIN_VALUE
 
     @Volatile
     private var loggedStubVerify = false
+
+    fun addTofuPin(pin: TofuPin) {
+        tofuPins[hex(pin.signPk)] = pin
+        tofuIndexDay = Int.MIN_VALUE
+        rebuildTofuIndex(epochDay())
+    }
+
+    private fun rebuildTofuIndex(today: Int) {
+        tofuByEpochPk.clear()
+        for (pin in tofuPins.values) {
+            for (d in (today - 1)..(today + 1)) {
+                val pk = IdentityDerivation.expectedEpochPk(pin.signPk, d)
+                tofuByEpochPk[hex(pk)] = pin
+            }
+        }
+        tofuIndexDay = today
+    }
 
     suspend fun onAnnounce(raw: ByteArray, bearer: BearerType) = withContext(Dispatchers.Default) {
         val key = raw.take(16).joinToString("") { "%02x".format(it) }
@@ -73,6 +96,14 @@ class AnnounceHandler @Inject constructor(
         }
         counts[key] = count
         if (count > 10) return@withContext
+        if (raw.size == V3_LEN && raw.isNotEmpty() && raw[0] == V3_VERSION) {
+            handleV3(raw, bearer)
+            return@withContext
+        }
+        if (raw.size == V3_EXIT_LEN && raw.isNotEmpty() && raw[0] == V3_EXIT_VERSION) {
+            handleV3Exit(raw, bearer)
+            return@withContext
+        }
         val parsed = parse(raw, bearer) ?: return@withContext
         tracker.upsert(parsed)
         peerDao.upsert(
@@ -150,6 +181,130 @@ class AnnounceHandler @Inject constructor(
         } finally {
             meshId.wipe()
             signPk.wipe()
+        }
+    }
+
+    fun buildV3(identitySeed: ByteArray, mixPk: ByteArray, epochDay: Int): ByteArray {
+        val epochPk = IdentityDerivation.epochPublicKey(identitySeed, epochDay)
+        val preimage = v3Preimage(epochPk, mixPk, epochDay)
+        val scalar = IdentityDerivation.epochScalar(identitySeed, epochDay)
+        val nonce = IdentityDerivation.epochNonceSeed(identitySeed, epochDay)
+        val sig = IdentityDerivation.epochSign(scalar, epochPk, nonce, preimage)
+        val out = ByteArray(V3_LEN)
+        out[0] = V3_VERSION
+        epochPk.copyInto(out, 1)
+        mixPk.copyInto(out, 33)
+        u32(epochDay).copyInto(out, 65)
+        sig.copyInto(out, 69)
+        return out
+    }
+
+    fun buildV3ExitAdvert(identitySeed: ByteArray, relayPk: ByteArray, epochDay: Int): ByteArray {
+        val epochPk = IdentityDerivation.epochPublicKey(identitySeed, epochDay)
+        val preimage = v3ExitPreimage(epochPk, relayPk, epochDay)
+        val scalar = IdentityDerivation.epochScalar(identitySeed, epochDay)
+        val nonce = IdentityDerivation.epochNonceSeed(identitySeed, epochDay)
+        val sig = IdentityDerivation.epochSign(scalar, epochPk, nonce, preimage)
+        val out = ByteArray(V3_EXIT_LEN)
+        out[0] = V3_EXIT_VERSION
+        epochPk.copyInto(out, 1)
+        relayPk.copyInto(out, 33)
+        u32(epochDay).copyInto(out, 65)
+        out[69] = 0
+        sig.copyInto(out, 70)
+        return out
+    }
+
+    fun parseV3(raw: ByteArray, today: Int = epochDay()): AnnounceV3Result? {
+        if (raw.size != V3_LEN || raw[0] != V3_VERSION) return null
+        val epochPk = raw.copyOfRange(1, 33)
+        val mixPk = raw.copyOfRange(33, 65)
+        val day = readU32(raw, 65)
+        val sig = raw.copyOfRange(69, 133)
+        if (kotlin.math.abs(day - today) > 1) return null
+        if (!Ed25519.isValidPoint(epochPk)) return null
+        val preimage = v3Preimage(epochPk, mixPk, day)
+        val ok = nacl.ed25519Verify(preimage, sig, epochPk) || Ed25519.verify(epochPk, sig, preimage)
+        if (!ok) return null
+        if (tofuIndexDay != today) rebuildTofuIndex(today)
+        val pin = tofuByEpochPk[hex(epochPk)]
+        return AnnounceV3Result(
+            epochPk = epochPk,
+            mixPk = mixPk,
+            epochDay = day,
+            epochMeshId = IdentityDerivation.epochMeshId(epochPk),
+            tofuPin = pin,
+        )
+    }
+
+    private suspend fun handleV3(raw: ByteArray, bearer: BearerType) {
+        val parsed = parseV3(raw) ?: return
+        tracker.upsert(
+            MixCapablePeer(
+                meshId = parsed.epochMeshId,
+                mixPublicKey = parsed.mixPk,
+                isMixCapable = true,
+                isInternetCapable = false,
+                jurisdiction = null,
+                relayPublicKey = null,
+                interfaceIsRf = bearer.isRf,
+                isRfBearer = bearer.isRf,
+                lastSeenMs = System.currentTimeMillis(),
+                inboundBearer = bearer,
+                signatureValid = true,
+                signPublicKey = parsed.tofuPin?.signPk,
+            ),
+        )
+        val pin = parsed.tofuPin ?: return
+        val identity = pin.identityX25519
+        val existing = conversationDao.byIdentityX25519(identity)
+            ?: conversationDao.byPeer(parsed.epochMeshId)
+        if (existing == null) {
+            conversationDao.upsert(
+                ConversationEntity(
+                    peerMeshId = parsed.epochMeshId,
+                    displayName = pin.displayName,
+                    lastMessageTime = System.currentTimeMillis(),
+                    peerX25519PublicKey = identity,
+                    identityX25519 = identity,
+                    routingMeshId = parsed.epochMeshId,
+                    signPublicKey = pin.signPk,
+                ),
+            )
+        } else {
+            conversationDao.update(
+                existing.copy(
+                    peerMeshId = parsed.epochMeshId,
+                    peerX25519PublicKey = identity,
+                    identityX25519 = identity,
+                    routingMeshId = parsed.epochMeshId,
+                    signPublicKey = pin.signPk,
+                ),
+            )
+        }
+    }
+
+    private suspend fun handleV3Exit(raw: ByteArray, bearer: BearerType) {
+        if (raw.size != V3_EXIT_LEN || raw[0] != V3_EXIT_VERSION) return
+        val epochPk = raw.copyOfRange(1, 33)
+        val relayPk = raw.copyOfRange(33, 65)
+        val day = readU32(raw, 65)
+        val sig = raw.copyOfRange(70, 135)
+        if (kotlin.math.abs(day - epochDay()) > 1) return
+        if (!Ed25519.isValidPoint(epochPk)) return
+        val preimage = v3ExitPreimage(epochPk, relayPk, day)
+        if (!nacl.ed25519Verify(preimage, sig, epochPk) && !Ed25519.verify(epochPk, sig, preimage)) return
+        val meshId = IdentityDerivation.epochMeshId(epochPk)
+        val existing = tracker.get(meshId)
+        if (existing != null) {
+            tracker.upsert(
+                existing.copy(
+                    isInternetCapable = true,
+                    relayPublicKey = relayPk,
+                    lastSeenMs = System.currentTimeMillis(),
+                    inboundBearer = bearer,
+                ),
+            )
         }
     }
 
@@ -250,8 +405,33 @@ class AnnounceHandler @Inject constructor(
         const val RELAY_PK_LEN = 32
         const val SIG_LEN = 64
         const val MIN_SIGNED_LEN = JURISDICTION_DATA_OFFSET + SIG_LEN // 151
+        const val V3_LEN = 133
+        const val V3_EXIT_LEN = 135
+        const val V3_VERSION: Byte = 0x03
+        const val V3_EXIT_VERSION: Byte = 0x13
 
         fun epochDay(): Int = (System.currentTimeMillis() / 86_400_000L).toInt()
+
+        fun v3Preimage(epochPk: ByteArray, mixPk: ByteArray, epochDay: Int): ByteArray {
+            val md = MessageDigest.getInstance("SHA-256")
+            md.update(V3_VERSION)
+            md.update(epochPk)
+            md.update(mixPk)
+            md.update(u32(epochDay))
+            return md.digest()
+        }
+
+        fun v3ExitPreimage(epochPk: ByteArray, relayPk: ByteArray, epochDay: Int): ByteArray {
+            val md = MessageDigest.getInstance("SHA-256")
+            md.update(V3_EXIT_VERSION)
+            md.update(epochPk)
+            md.update(relayPk)
+            md.update(u32(epochDay))
+            md.update(0)
+            return md.digest()
+        }
+
+        fun hex(bytes: ByteArray): String = bytes.joinToString("") { "%02x".format(it) }
 
         fun signedPreimage(
             meshId: ByteArray,
@@ -321,3 +501,11 @@ class AnnounceHandler @Inject constructor(
                 (raw[offset + 3].toInt() and 0xFF)
     }
 }
+
+data class AnnounceV3Result(
+    val epochPk: ByteArray,
+    val mixPk: ByteArray,
+    val epochDay: Int,
+    val epochMeshId: ByteArray,
+    val tofuPin: TofuPin?,
+)

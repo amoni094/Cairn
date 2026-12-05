@@ -90,7 +90,10 @@ internal class JvmDatabase(
                     display_name TEXT NOT NULL,
                     last_message_time INTEGER NOT NULL,
                     profile_override TEXT,
-                    peer_x25519_public_key BLOB
+                    peer_x25519_public_key BLOB,
+                    identity_x25519 BLOB,
+                    routing_mesh_id BLOB,
+                    sign_public_key BLOB
                 )
                 """.trimIndent(),
             )

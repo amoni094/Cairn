@@ -245,6 +245,9 @@ actual class KeyManager actual constructor(
     actual suspend fun identityPublicKey(): AppResult<ByteArray> =
         withSeed { nacl.ed25519Public(it) }
 
+    actual suspend fun identitySeed(): AppResult<ByteArray> =
+        withSeed { AppResult.Success(it.copyOf()) }
+
     actual suspend fun identityX25519Private(): AppResult<ByteArray> =
         withSeed { IdentityDerivation.x25519Private(it, nacl) }
 

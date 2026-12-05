@@ -55,6 +55,10 @@ class MixCapableTracker @Inject constructor() {
         peers.values.filter { it.isInternetCapable }
     }
 
+    suspend fun get(meshId: ByteArray): MixCapablePeer? = mutex.withLock {
+        peers[key(meshId)]
+    }
+
     private fun expireLocked() {
         val cutoff = System.currentTimeMillis() - MAX_AGE_MS
         val before = peers.size

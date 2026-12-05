@@ -46,4 +46,57 @@ internal object IdentityDerivation {
         digest.wipe()
         return id
     }
+
+    private val EPOCH_DOMAIN = "pm-v3-epoch".toByteArray()
+    private val NONCE_INFO = "pm-v3-nonce".toByteArray()
+
+    fun epochDayBe4(epochDay: Int): ByteArray = byteArrayOf(
+        ((epochDay ushr 24) and 0xFF).toByte(),
+        ((epochDay ushr 16) and 0xFF).toByte(),
+        ((epochDay ushr 8) and 0xFF).toByte(),
+        (epochDay and 0xFF).toByte(),
+    )
+
+    fun identityPublicKeyFromSeed(identitySeed: ByteArray): ByteArray {
+        val a = Ed25519.clampEd25519Scalar(Ed25519.sha512(identitySeed).copyOf(32))
+        return Ed25519.scalarmultBaseNoclamp(a)
+    }
+
+    fun epochScalar(identitySeed: ByteArray, epochDay: Int): ByteArray {
+        val a = Ed25519.clampEd25519Scalar(Ed25519.sha512(identitySeed).copyOf(32))
+        val A = Ed25519.scalarmultBaseNoclamp(a)
+        val domainInput = EPOCH_DOMAIN + A + epochDayBe4(epochDay)
+        val h = Ed25519.scalarReduce(Ed25519.sha512(domainInput))
+        return Ed25519.scalarAdd(a, h)
+    }
+
+    fun epochPublicKey(identitySeed: ByteArray, epochDay: Int): ByteArray {
+        val aPrime = epochScalar(identitySeed, epochDay)
+        return Ed25519.scalarmultBaseNoclamp(aPrime)
+    }
+
+    fun epochMeshId(epochPk: ByteArray): ByteArray =
+        Ed25519.sha256(epochPk).copyOf(MESH_ID_BYTES)
+
+    fun expectedEpochPk(signPk: ByteArray, epochDay: Int): ByteArray {
+        val domainInput = EPOCH_DOMAIN + signPk + epochDayBe4(epochDay)
+        val h = Ed25519.scalarReduce(Ed25519.sha512(domainInput))
+        val hG = Ed25519.scalarmultBaseNoclamp(h)
+        return Ed25519.pointAdd(signPk, hG) ?: error("expectedEpochPk: point add failed")
+    }
+
+    fun epochNonceSeed(identitySeed: ByteArray, epochDay: Int): ByteArray =
+        HkdfSha256.derive(
+            ikm = identitySeed,
+            salt = ByteArray(32),
+            info = NONCE_INFO + epochDayBe4(epochDay),
+            length = 32,
+        )
+
+    fun epochSign(
+        scalar: ByteArray,
+        epochPk: ByteArray,
+        nonceSeed: ByteArray,
+        message: ByteArray,
+    ): ByteArray = Ed25519.sign(scalar, epochPk, nonceSeed, message)
 }

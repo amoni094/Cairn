@@ -18,6 +18,9 @@ internal class AndroidConversationDao(
     override suspend fun byPeer(peerMeshId: ByteArray): ConversationEntity? =
         room.byPeer(peerMeshId)?.toCommon()
 
+    override suspend fun byIdentityX25519(identityX25519: ByteArray): ConversationEntity? =
+        room.byIdentityX25519(identityX25519)?.toCommon()
+
     override suspend fun upsert(entity: ConversationEntity): Long =
         room.upsert(RoomConversation.from(entity))
 

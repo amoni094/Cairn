@@ -21,6 +21,9 @@ internal class JvmConversationDao(
     override suspend fun byPeer(peerMeshId: ByteArray): ConversationEntity? =
         db.queryOne("SELECT * FROM $TABLE WHERE peer_mesh_id = ?", { it.setBytes(1, peerMeshId) }, ::read)
 
+    override suspend fun byIdentityX25519(identityX25519: ByteArray): ConversationEntity? =
+        db.queryOne("SELECT * FROM $TABLE WHERE identity_x25519 = ?", { it.setBytes(1, identityX25519) }, ::read)
+
     override suspend fun upsert(entity: ConversationEntity): Long {
         val existing = byPeer(entity.peerMeshId)
         val id = if (existing != null) {
@@ -69,6 +72,9 @@ internal class JvmConversationDao(
         lastMessageTime = rs.getLong("last_message_time"),
         profileOverride = rs.getString("profile_override")?.let { RoutingProfile.valueOf(it) },
         peerX25519PublicKey = rs.getBytes("peer_x25519_public_key"),
+        identityX25519 = runCatching { rs.getBytes("identity_x25519") }.getOrNull(),
+        routingMeshId = runCatching { rs.getBytes("routing_mesh_id") }.getOrNull(),
+        signPublicKey = runCatching { rs.getBytes("sign_public_key") }.getOrNull(),
     )
 
     private companion object {

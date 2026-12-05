@@ -36,7 +36,7 @@ actual class AppDatabase actual constructor(
         val dbFile = File(storagePath, DatabaseNames.FILE)
         room = Room.databaseBuilder(context, PrivacyMeshRoom::class.java, dbFile.absolutePath)
             .openHelperFactory(factory)
-            .addMigrations(PrivacyMeshRoom.MIGRATION_1_2)
+            .addMigrations(PrivacyMeshRoom.MIGRATION_1_2, PrivacyMeshRoom.MIGRATION_2_3)
             .build()
         conversations = AndroidConversationDao(room.conversationDao())
         messages = AndroidMessageDao(room.messageDao())

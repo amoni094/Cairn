@@ -13,4 +13,7 @@ data class ConversationEntity(
     val lastMessageTime: Long,
     val profileOverride: RoutingProfile? = null,
     val peerX25519PublicKey: ByteArray? = null,
+    val identityX25519: ByteArray? = null,
+    val routingMeshId: ByteArray? = null,
+    val signPublicKey: ByteArray? = null,
 )

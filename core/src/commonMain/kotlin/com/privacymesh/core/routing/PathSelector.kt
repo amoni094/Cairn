@@ -2,6 +2,7 @@ package com.privacymesh.core.routing
 
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapablePeer
+import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
 import java.security.SecureRandom
@@ -303,7 +304,9 @@ class PathSelector @Inject constructor(
 
     private fun hopAllowedJurisdiction(profile: RoutingProfile, hop: CandidateHop): Boolean {
         val jurisdiction = hop.peer.jurisdiction
-        if (profile == RoutingProfile.MAX_PRIVACY && jurisdiction.isNullOrBlank()) return false
+        if (profile == RoutingProfile.MAX_PRIVACY && jurisdiction.isNullOrBlank()) {
+            return MixCapableTracker.isRf(hop.peer)
+        }
         return !isAu(jurisdiction) && !isAu(hop.geographicRegion)
     }
 

@@ -22,6 +22,7 @@ import com.privacymesh.core.routing.RoutingProfileState
 import com.privacymesh.core.routing.RoutingTable
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
+import com.privacymesh.core.util.wipe
 import com.privacymesh.desktop.bootstrap.BootstrapClient
 import io.ktor.client.HttpClient
 import kotlin.random.Random
@@ -160,12 +161,19 @@ class DesktopDaemon(
     }
 
     private suspend fun sendSignedAnnounce() {
-        val payload = announces.buildSigned(
-            keys = keys,
-            isMixCapable = true,
-            isInternetCapable = false,
-        ) ?: return
-        bearers.sendOnAll(ByteArray(16), payload)
+        val seed = keys.identitySeed().getOrNull() ?: return
+        try {
+            val mixPk = keys.mixX25519Public()
+            val day = AnnounceHandler.epochDay()
+            val payload = announces.buildV3(seed, mixPk, day)
+            bearers.sendOnAll(ByteArray(16), payload)
+            if (preferences.internetRelay.first()) {
+                val relayPk = keys.identityX25519Public().getOrNull() ?: mixPk
+                bearers.sendOnAll(ByteArray(16), announces.buildV3ExitAdvert(seed, relayPk, day))
+            }
+        } finally {
+            seed.wipe()
+        }
         reticulum.announce()
     }
 
