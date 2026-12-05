@@ -36,6 +36,9 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
             }
             daemon.batterySaverMode = ProcessInfo.processInfo.isLowPowerModeEnabled
             daemon.start(profile: profile)
+            if !daemon.shouldRegisterRendezvous() {
+                os_log(.debug, log: self.log, "skip rendezvous register; MAX_PRIVACY without Tor")
+            }
             self.daemon = daemon
             self.powerObserver = NotificationCenter.default.addObserver(
                 forName: ProcessInfo.powerStateDidChangeNotification,

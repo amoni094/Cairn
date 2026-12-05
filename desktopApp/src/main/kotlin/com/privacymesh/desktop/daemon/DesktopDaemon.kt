@@ -8,11 +8,14 @@ import com.privacymesh.core.network.AnnounceHandler
 import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.CoverTrafficEmitter
 import com.privacymesh.core.network.InboundPacketHandler
+import com.privacymesh.core.network.JvmTorAvailability
 import com.privacymesh.core.network.LocalListenAddresses
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.network.RendezvousClient
 import com.privacymesh.core.network.ReticulumBridge
+import com.privacymesh.core.network.TorAvailability
+import com.privacymesh.core.network.TorSocksClient
 import com.privacymesh.core.network.createRendezvousHttpClient
 import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.routing.RoutingProfileState
@@ -51,6 +54,7 @@ class DesktopDaemon(
     private val preferences: MeshPreferences,
     private val tracker: MixCapableTracker,
     private val bootstrapClient: BootstrapClient? = null,
+    private val torAvailability: TorAvailability = JvmTorAvailability(),
 ) {
     private var scope: CoroutineScope? = null
     private val lifecycle = Mutex()
@@ -135,10 +139,21 @@ class DesktopDaemon(
     }
 
     private suspend fun rendezvousTick() {
-        val url = preferences.profile().rendezvousUrl ?: return
+        val profile = preferences.profile()
+        val url = profile.rendezvousUrl ?: return
         val meshHex = keys.meshId().getOrNull()?.let { RoutingTable.meshIdToHex(it) } ?: return
-        val http = rendezvousHttp ?: createRendezvousHttpClient().also { rendezvousHttp = it }
-        val client = RendezvousClient(url, http)
+        val ep = torAvailability.endpoint()
+        rendezvousHttp?.close()
+        val http = createRendezvousHttpClient(ep).also { rendezvousHttp = it }
+        val socks = ep?.let { TorSocksClient(it.host, it.port) }
+        val client = RendezvousClient(
+            serverUrl = url,
+            httpClient = http,
+            torAvailability = torAvailability,
+            profile = profile,
+            torSocks = socks,
+            httpFactory = ::createRendezvousHttpClient,
+        )
         runCatching {
             client.refreshInto(tracker, meshHex, LocalListenAddresses.current())
         }.onFailure { SecureLog.w(TAG, "rendezvous refresh failed") }

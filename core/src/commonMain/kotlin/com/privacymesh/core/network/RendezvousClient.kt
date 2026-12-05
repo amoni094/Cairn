@@ -1,7 +1,9 @@
 package com.privacymesh.core.network
 
 import com.privacymesh.core.routing.BearerType
+import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.routing.RoutingTable
+import com.privacymesh.core.util.SecureLog
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -15,18 +17,27 @@ import io.ktor.http.HttpHeaders
 /**
  * HTTP client for the public rendezvous peer list. meshIds are pseudonymous.
  * GET /peers requires a bearer token issued on POST.
+ *
+ * When Tor is up, HTTP is sent through SOCKS5 with username [TorIsolate.RENDEZVOUS]
+ * so IsolateSOCKSAuth gives the rendezvous traffic its own circuit.
+ * MAX_PRIVACY fail-closes (skips the call) if Tor is down.
  */
 class RendezvousClient(
     private val serverUrl: String,
     private val httpClient: HttpClient,
+    private val torAvailability: TorAvailability? = null,
+    private val profile: RoutingProfile = RoutingProfile.BALANCED,
+    private val torSocks: TorSocksConnector? = null,
+    private val httpFactory: ((TorEndpoint?) -> HttpClient)? = null,
 ) {
     @Volatile
     private var fetchToken: String? = null
 
     suspend fun register(meshId: String, addresses: List<String>) {
+        val http = httpForCall() ?: return
         val ts = System.currentTimeMillis()
         val filtered = Rfc1918Addresses.filter(addresses)
-        val body = httpClient.post("${base()}/peers") {
+        val body = http.post("${base()}/peers") {
             header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
             setBody(registerJson(meshId, filtered, ts))
         }.bodyAsText()
@@ -35,7 +46,8 @@ class RendezvousClient(
 
     suspend fun fetchPeers(excludeMeshId: String): List<PeerRecord> {
         val token = fetchToken ?: return emptyList()
-        val body = httpClient.get("${base()}/peers") {
+        val http = httpForCall() ?: return emptyList()
+        val body = http.get("${base()}/peers") {
             header(HttpHeaders.Authorization, "Bearer $token")
             parameter("exclude", excludeMeshId)
         }.bodyAsText()
@@ -71,11 +83,59 @@ class RendezvousClient(
         }
     }
 
+    private suspend fun httpForCall(): HttpClient? {
+        val torUp = torAvailability?.isUp() == true ||
+            (torAvailability != null && torAvailability.endpoint() != null)
+        if (torUp) {
+            val ep = torAvailability?.endpoint()
+            isolateRendezvous(ep)
+            if (ep != null && httpFactory != null) return httpFactory.invoke(ep)
+            if (torSocks != null) return null
+            return httpClient
+        }
+        if (profile == RoutingProfile.MAX_PRIVACY) {
+            SecureLog.d(TAG) { "MAX_PRIVACY skip rendezvous: Tor unavailable" }
+            return null
+        }
+        return httpClient
+    }
+
+    private suspend fun isolateRendezvous(ep: TorEndpoint?) {
+        val socks = torSocks ?: return
+        if (ep == null) return
+        val (host, port) = parseUrlHostPort(serverUrl)
+        socks.connect(host, port, TorIsolate.RENDEZVOUS).onSuccess { it.close() }
+    }
+
     private fun base(): String = serverUrl.trimEnd('/')
 
     companion object {
         const val DEFAULT_LISTEN_PORT = 7788
         const val REFRESH_INTERVAL_MS = 5 * 60 * 1000L
+        private const val TAG = "Rendezvous"
+    }
+}
+
+internal fun parseUrlHostPort(url: String): Pair<String, Int> {
+    val trimmed = url.trim()
+    val noScheme = trimmed.substringAfter("://", trimmed)
+    val hostPort = noScheme.substringBefore('/').substringBefore('?')
+    val https = trimmed.startsWith("https://", ignoreCase = true)
+    if (hostPort.startsWith("[")) {
+        val end = hostPort.indexOf(']')
+        val host = if (end > 1) hostPort.substring(1, end) else hostPort
+        val portPart = if (end >= 0 && end + 1 < hostPort.length && hostPort[end + 1] == ':') {
+            hostPort.substring(end + 2).toIntOrNull()
+        } else {
+            null
+        }
+        return host to (portPart ?: if (https) 443 else 80)
+    }
+    val colon = hostPort.lastIndexOf(':')
+    return if (colon > 0) {
+        hostPort.substring(0, colon) to (hostPort.substring(colon + 1).toIntOrNull() ?: if (https) 443 else 80)
+    } else {
+        hostPort to if (https) 443 else 80
     }
 }
 

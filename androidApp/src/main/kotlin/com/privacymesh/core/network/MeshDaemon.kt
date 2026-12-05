@@ -60,6 +60,7 @@ class MeshDaemon : Service() {
     @Inject lateinit var loopProbeDispatcher: LoopProbeDispatcher
     @Inject lateinit var coverTraffic: CoverTrafficEmitter
     @Inject lateinit var tracker: MixCapableTracker
+    @Inject lateinit var torAvailability: TorAvailability
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var rendezvousHttp: HttpClient? = null
@@ -204,10 +205,21 @@ class MeshDaemon : Service() {
     }
 
     private suspend fun rendezvousTick() {
-        val url = preferences.profile().rendezvousUrl ?: return
+        val profile = preferences.profile()
+        val url = profile.rendezvousUrl ?: return
         val meshHex = keyManager.meshId().getOrNull()?.let { RoutingTable.meshIdToHex(it) } ?: return
-        val http = rendezvousHttp ?: createRendezvousHttpClient().also { rendezvousHttp = it }
-        val client = RendezvousClient(url, http)
+        val ep = torAvailability.endpoint()
+        rendezvousHttp?.close()
+        val http = createRendezvousHttpClient(ep).also { rendezvousHttp = it }
+        val socks = ep?.let { TorSocksClient(it.host, it.port) }
+        val client = RendezvousClient(
+            serverUrl = url,
+            httpClient = http,
+            torAvailability = torAvailability,
+            profile = profile,
+            torSocks = socks,
+            httpFactory = ::createRendezvousHttpClient,
+        )
         runCatching {
             client.refreshInto(tracker, meshHex, LocalListenAddresses.current())
         }.onFailure { SecureLog.w(TAG, "rendezvous refresh failed") }

@@ -3,6 +3,8 @@ package com.privacymesh.core.network
 import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.network.bearers.Bearer
 import com.privacymesh.core.routing.BearerType
+import com.privacymesh.core.routing.RoutingProfile
+import com.privacymesh.core.util.SecureLog
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -16,6 +18,9 @@ import kotlinx.coroutines.flow.asStateFlow
  */
 class BearerManager(
     private val bearers: List<Bearer>,
+    private val profileProvider: () -> RoutingProfile = { RoutingProfile.BALANCED },
+    private val torAvailability: TorAvailability? = null,
+    private val destHostLookup: (ByteArray) -> String? = { null },
 ) {
     private val _state = MutableStateFlow(ConnectionState.SEARCHING)
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
@@ -44,24 +49,45 @@ class BearerManager(
      * frame. A stub that is "up" but cannot send returns false (not counted).
      */
     suspend fun sendOnAll(destination: ByteArray, payload: ByteArray): Int {
+        val profile = profileProvider()
+        val destHost = destHostLookup(destination)
+        val lan = destHost != null && WanAddress.isLanOrLoopback(destHost)
+        val torUp = torAvailability?.isUp() == true
+        val blockWan = profile == RoutingProfile.MAX_PRIVACY && !lan && !torUp
         var accepted = 0
         for (bearer in upNonTor()) {
+            if (blockWan && bearer.type.isInternetOnly) continue
             if (trySend(bearer, destination, payload)) accepted += 1
+        }
+        if (blockWan && accepted == 0) {
+            SecureLog.d(TAG) { "MAX_PRIVACY WAN blocked: Tor unavailable" }
         }
         return accepted
     }
 
     /**
-     * Fail-over send: one bearer only, Balanced order internet > WiFi-LAN > BLE > WiFi-Direct.
+     * Fail-over send: one bearer only, Balanced order Tor > internet > WiFi-LAN > BLE > WiFi-Direct.
      * Never transmits the same payload twice.
+     *
+     * MAX_PRIVACY + WAN dest + Tor down: drop (do not fall back to INTERNET_TCP).
+     * BALANCED + Tor down: INTERNET_TCP is allowed.
      */
     suspend fun send(destination: ByteArray, payload: ByteArray): Boolean {
+        val profile = profileProvider()
+        val destHost = destHostLookup(destination)
+        val lan = destHost != null && WanAddress.isLanOrLoopback(destHost)
+        val torUp = torAvailability?.isUp() == true
+        val blockWan = profile == RoutingProfile.MAX_PRIVACY && !lan && !torUp
         val up = upNonTor().sortedBy { b ->
             val i = BALANCED_PRIORITY.indexOf(b.type)
             if (i < 0) Int.MAX_VALUE else i
         }
         for (b in up) {
+            if (blockWan && b.type.isInternetOnly) continue
             if (trySend(b, destination, payload)) return true
+        }
+        if (blockWan) {
+            SecureLog.d(TAG) { "MAX_PRIVACY WAN blocked: Tor unavailable" }
         }
         return false
     }
@@ -87,6 +113,7 @@ class BearerManager(
         runCatching { bearer.send(destination, SphinxLayer.padOutgoing(payload)) }.getOrDefault(false)
 
     companion object {
+        private const val TAG = "BearerManager"
         private val BALANCED_PRIORITY = listOf(
             BearerType.TOR_NON_AU,
             BearerType.INTERNET_TCP,

@@ -18,6 +18,7 @@ final class MeshDaemon {
     let probes = LoopProbeTracker()
     let ble = BleBearer()
     let wifi = WifiLanBearer()
+    let tor = TorClient()
 
     private(set) var mixPrivate = Data()
     private(set) var mixPublic = Data()
@@ -60,6 +61,7 @@ final class MeshDaemon {
         wifi.onPacket = { [weak self] data in self?.handleInbound(data, rf: false) }
         ble.start()
         wifi.start(meshId: meshId)
+        _ = tor.probe()
         emitAnnounce()
         if profile.usesCoverTraffic { startCover() }
         startLoopProbes()
@@ -196,7 +198,23 @@ final class MeshDaemon {
         }
         var sent = ble.send(framed)
         sent = wifi.send(framed) || sent
+        if tor.isAvailable {
+            let isolate = meshId.map { String(format: "%02x", $0) }.joined()
+            sent = tor.send(
+                payload: framed,
+                destHost: isolate + ".mesh",
+                destPort: 7788,
+                isolateId: isolate
+            ) || sent
+        } else if profile == .maxPrivacy {
+            os_log(.debug, log: log, "MAX_PRIVACY WAN blocked: Tor unavailable")
+        }
         _ = sent
+    }
+
+    /// HTTP rendezvous is not implemented on iOS yet; MAX_PRIVACY still fail-closes without Tor.
+    func shouldRegisterRendezvous() -> Bool {
+        tor.shouldRegisterRendezvous(profile: profile)
     }
 
     private func emitAnnounce() {

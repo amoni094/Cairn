@@ -4,9 +4,11 @@ import android.app.ActivityManager
 import android.content.Context
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.NaclBridge
+import com.privacymesh.core.network.AndroidTorAvailability
 import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.ReticulumBridge
+import com.privacymesh.core.network.TorAvailability
 import com.privacymesh.core.network.AndroidMeshPreferences
 import com.privacymesh.core.network.bearers.BleBearerManager
 import com.privacymesh.core.network.bearers.TorBearerManager
@@ -50,10 +52,23 @@ object AppModule {
 
     @Provides
     @Singleton
+    fun torAvailability(
+        @ApplicationContext context: Context,
+        prefs: MeshPreferences,
+    ): TorAvailability = AndroidTorAvailability(context, profileProvider = { prefs.cachedProfile })
+
+    @Provides
+    @Singleton
     fun bearerManager(
         ble: BleBearerManager,
         wifiDirect: WifiDirectBearerManager,
         wifiLan: WifiLanBearerManager,
         tor: TorBearerManager,
-    ): BearerManager = BearerManager(listOf(ble, wifiDirect, wifiLan, tor))
+        prefs: MeshPreferences,
+        torAvailability: TorAvailability,
+    ): BearerManager = BearerManager(
+        listOf(ble, wifiDirect, wifiLan, tor),
+        profileProvider = { prefs.cachedProfile },
+        torAvailability = torAvailability,
+    )
 }
