@@ -14,6 +14,8 @@ import com.privacymesh.core.routing.PathSelector
 import com.privacymesh.core.routing.RouteProposal
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.desktop.tun.DesktopTunnelManager
+import com.privacymesh.tunnel.MeshTunnelEngine
+import com.privacymesh.tunnel.TunWriter
 import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 
@@ -34,7 +36,9 @@ fun App(onClose: () -> Unit) {
     var tunnelStatus by remember { mutableStateOf(TunnelStatus.STOPPED) }
 
     LaunchedEffect(Unit) {
-        tunnelManager.onTunPacket = { _ -> /* TODO Wave 3: forward to MeshTunnelEngine */ }
+        val meshEngine = koin.get<MeshTunnelEngine>()
+        tunnelManager.onTunPacket = { raw -> meshEngine.ingestFromTun(raw) }
+        meshEngine.tunWriter = TunWriter { pkt -> tunnelManager.writeMeshPacket(pkt) }
         tunnelStatus = TunnelStatus.STARTING
         tunnelStatus = when (tunnelManager.start()) {
             is AppResult.Success -> TunnelStatus.RUNNING
@@ -45,7 +49,11 @@ fun App(onClose: () -> Unit) {
         pathSelector.routeProposalFlow.collect { pendingProposal = it }
     }
     DisposableEffect(Unit) {
-        onDispose { scope.launch { tunnelManager.stop() } }
+        onDispose {
+            tunnelManager.onTunPacket = null
+            koin.get<MeshTunnelEngine>().tunWriter = null
+            scope.launch { tunnelManager.stop() }
+        }
     }
 
     Window(

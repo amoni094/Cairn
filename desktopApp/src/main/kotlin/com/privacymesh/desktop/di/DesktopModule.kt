@@ -20,6 +20,7 @@ import com.privacymesh.core.routing.AdvancedRoutingConfig
 import com.privacymesh.core.routing.BearerDiversityScorer
 import com.privacymesh.core.routing.CompellabilityScorer
 import com.privacymesh.core.routing.PathSelector
+import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.wipe
 import com.privacymesh.desktop.bearers.TcpBearerManager
@@ -28,6 +29,7 @@ import com.privacymesh.desktop.daemon.DesktopDaemon
 import com.privacymesh.desktop.prefs.FileMeshPreferences
 import com.privacymesh.desktop.tun.DesktopTunnelConfig
 import com.privacymesh.desktop.tun.DesktopTunnelManager
+import com.privacymesh.tunnel.MeshTunnelEngine
 import java.io.File
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -77,6 +79,12 @@ object DesktopModule {
                 config = DesktopTunnelConfig(),
                 daemon = get(),
                 scope = CoroutineScope(SupervisorJob() + Dispatchers.Default),
+            )
+        }
+        single {
+            MeshTunnelEngine(
+                scope = get<DesktopTunnelManager>().scope,
+                profile = RoutingProfile.BALANCED,
             )
         }
     }
