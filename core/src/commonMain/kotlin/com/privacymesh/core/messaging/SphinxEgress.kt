@@ -40,7 +40,6 @@ object SphinxEgress {
             SecureLog.w(TAG, "MAX_PRIVACY: no mix peers; dropping frame")
             return
         }
-        val sampled = loopProbes.hasSamples
         val candidates = peers.map { peer ->
             PathSelector.CandidateHop(
                 peer = peer,
@@ -50,7 +49,7 @@ object SphinxEgress {
                 geographicRegion = peer.jurisdiction ?: UNKNOWN_REGION,
                 rfNeighbourhood = peer.rfNeighbourhood,
                 inviteLineage = peer.inviteLineage,
-                loopMetricsSampled = sampled,
+                loopMetricsSampled = loopProbes.hasSamplesFor(peer.meshId),
             )
         }
         val path = pathSelector.select(

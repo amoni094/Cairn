@@ -26,4 +26,16 @@ class LoopProbeTrackerTest {
         // the single 200ms sample sits at index 99.
         assertEquals(10L, t.rttP99Ms(id))
     }
+
+    @Test
+    fun `hasSamplesFor is per-peer`() {
+        val t = LoopProbeTracker()
+        val a = ByteArray(16) { 3 }
+        val b = ByteArray(16) { 4 }
+        assertEquals(false, t.hasSamplesFor(a))
+        t.record(LoopProbeResult(a, rttMs = 12L, failed = false))
+        assertEquals(true, t.hasSamplesFor(a))
+        assertEquals(false, t.hasSamplesFor(b))
+        assertEquals(true, t.hasSamples)
+    }
 }

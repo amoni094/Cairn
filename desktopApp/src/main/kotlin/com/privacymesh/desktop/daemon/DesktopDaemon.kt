@@ -4,6 +4,7 @@ import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.ReplayCache
 import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.messaging.DraftQueue
+import com.privacymesh.core.routing.LoopProbeDispatcher
 import com.privacymesh.core.network.AnnounceHandler
 import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.InboundPacketHandler
@@ -15,12 +16,14 @@ import com.privacymesh.desktop.bootstrap.BootstrapClient
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
+import kotlinx.coroutines.withContext
 
 /**
  * JVM background mesh loop. Not an Android Service; lifetime is the Compose
@@ -34,6 +37,7 @@ class DesktopDaemon(
     private val replayCache: ReplayCache,
     private val inbound: InboundPacketHandler,
     private val draftQueue: DraftQueue,
+    private val loopProbeDispatcher: LoopProbeDispatcher,
     private val bootstrapClient: BootstrapClient? = null,
 ) {
     private var scope: CoroutineScope? = null
@@ -79,6 +83,7 @@ class DesktopDaemon(
             if (booted.isSuccess) {
                 started.launch { rotateMixKeyLoop() }
                 started.launch { sendSignedAnnounce() }
+                started.launch { loopProbeDispatcher.runForever() }
                 started.launch {
                     SecureLog.i(TAG) { "desktop daemon running" }
                 }
@@ -112,7 +117,7 @@ class DesktopDaemon(
     suspend fun stop() = lifecycle.withLock {
         bearers.stopAll()
         reticulum.shutdown()
-        keys.wipeSessionKeys()
+        withContext(NonCancellable) { keys.wipeSessionKeys() }
         scope?.cancel()
         scope = null
     }

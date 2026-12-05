@@ -37,6 +37,15 @@ internal class JvmReplayTagDao(
         db.update("DELETE FROM $TABLE")
     }
 
+    override suspend fun deleteOldest(limit: Int): Int {
+        if (limit <= 0) return 0
+        return db.update(
+            "DELETE FROM $TABLE WHERE id IN (SELECT id FROM $TABLE ORDER BY inserted_at ASC LIMIT ?)",
+        ) {
+            it.setInt(1, limit)
+        }
+    }
+
     private companion object {
         const val TABLE = DatabaseNames.TABLE_REPLAY_TAGS
     }

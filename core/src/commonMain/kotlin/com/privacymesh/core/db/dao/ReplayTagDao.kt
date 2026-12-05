@@ -12,4 +12,5 @@ interface ReplayTagDao {
     suspend fun deleteOlderThan(epoch: Long)
     suspend fun pruneOlderThan(epoch: Long): Int
     suspend fun wipeAll()
+    suspend fun deleteOldest(limit: Int): Int
 }

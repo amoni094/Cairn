@@ -39,6 +39,8 @@ class DraftQueue @Inject constructor(
     private val loopProbes: LoopProbeTracker,
 ) {
     private val mutex = Mutex()
+    /** Row ids currently wrapping/sending; claimed under [mutex] so enqueue+flush cannot double-send. */
+    private val inFlight = mutableSetOf<Long>()
 
     data class Draft(
         val conversationId: Long,
@@ -113,25 +115,44 @@ class DraftQueue @Inject constructor(
     }
 
     private suspend fun trySend(id: Long, profile: RoutingProfile, wire: ByteArray, destinationMeshId: ByteArray) {
-        when (profile) {
-            RoutingProfile.MAX_PRIVACY -> sendMaxPrivacy(id, wire, destinationMeshId)
-            else -> {
-                // BALANCED / INTERNET_DOWN_RELAY: best-effort direct send to actual destination.
-                // Marks QUEUED (not SENT) so retry loop can re-attempt if librns is unavailable.
-                val destHash = destinationMeshId.copyOf(SphinxLayer.DEST_LEN)
-                val sendResult = reticulum.send(destHash, wire)
-                val status = if (sendResult is AppResult.Success) {
-                    MessageRepository.STATUS_SENT
-                } else {
-                    SecureLog.w(TAG, "reticulum.send failed on $profile path: ${(sendResult as? AppResult.Failure)?.message}")
-                    MessageRepository.STATUS_QUEUED
-                }
-                messages.mark(id, status)
+        val claimed = mutex.withLock {
+            if (id in inFlight) return@withLock false
+            if (messages.listQueued().none { it.id == id }) return@withLock false
+            inFlight.add(id)
+            true
+        }
+        if (!claimed) return
+        val status = try {
+            when (profile) {
+                RoutingProfile.MAX_PRIVACY -> sendMaxPrivacy(id, wire, destinationMeshId)
+                else -> sendDirect(profile, wire, destinationMeshId)
             }
+        } catch (t: Throwable) {
+            SecureLog.w(TAG, "send failed; re-queueing")
+            MessageRepository.STATUS_QUEUED
+        }
+        mutex.withLock {
+            inFlight.remove(id)
+            messages.mark(id, status)
         }
     }
 
-    private suspend fun sendMaxPrivacy(id: Long, wire: ByteArray, destinationMeshId: ByteArray) {
+    private suspend fun sendDirect(
+        profile: RoutingProfile,
+        wire: ByteArray,
+        destinationMeshId: ByteArray,
+    ): String {
+        val destHash = destinationMeshId.copyOf(SphinxLayer.DEST_LEN)
+        val sendResult = reticulum.send(destHash, wire)
+        return if (sendResult is AppResult.Success) {
+            MessageRepository.STATUS_SENT
+        } else {
+            SecureLog.w(TAG, "reticulum.send failed on $profile path: ${(sendResult as? AppResult.Failure)?.message}")
+            MessageRepository.STATUS_QUEUED
+        }
+    }
+
+    private suspend fun sendMaxPrivacy(id: Long, wire: ByteArray, destinationMeshId: ByteArray): String {
         val candidates = tracker.mixSet().map { peer ->
             PathSelector.CandidateHop(
                 peer = peer,
@@ -141,7 +162,7 @@ class DraftQueue @Inject constructor(
                 geographicRegion = peer.jurisdiction ?: UNKNOWN_REGION,
                 rfNeighbourhood = peer.rfNeighbourhood,
                 inviteLineage = peer.inviteLineage,
-                loopMetricsSampled = loopProbes.hasSamples,
+                loopMetricsSampled = loopProbes.hasSamplesFor(peer.meshId),
             )
         }
         val path = pathSelector.select(
@@ -150,49 +171,40 @@ class DraftQueue @Inject constructor(
             destinationMeshId = destinationMeshId,
             messageId = id,
         )
-        data class Prepared(val routedHops: List<SphinxLayer.MixHop>, val firstHopDest: ByteArray)
-        val prepared = mutex.withLock {
-            if (messages.listQueued().none { it.id == id }) return@withLock null
-            when (path) {
-                is AppResult.Failure -> null
-                is AppResult.Success -> {
-                    val selectedHops = when {
-                        path.value.hops.size > SphinxLayer.HOPS -> path.value.hops.take(SphinxLayer.HOPS)
-                        path.value.hops.size < SphinxLayer.HOPS -> {
-                            SecureLog.w(TAG, "insufficient_hops: ${path.value.hops.size} < ${SphinxLayer.HOPS}")
-                            messages.mark(id, MessageRepository.STATUS_FAILED)
-                            return@withLock null
-                        }
-                        else -> path.value.hops
-                    }
-                    // hop[i].destinationHash is the next relay (or the LXMF recipient on the last hop).
-                    // Send the wrapped packet to hop[0]'s meshId, not hop[0].destinationHash.
-                    val firstHopDest = selectedHops.first().peer.meshId.copyOf(SphinxLayer.DEST_LEN)
-                    val hopMeshIds = selectedHops.map { it.peer.meshId }
-                    val dests = sphinxHopDestinations(hopMeshIds, destinationMeshId)
-                    val routedHops = selectedHops.mapIndexed { i, selectedHop ->
-                        SphinxLayer.MixHop(
-                            publicKey = selectedHop.peer.mixPublicKey,
-                            destinationHash = dests[i],
-                            delayBucket = RoutingProfile.MAX_PRIVACY.sampleDelayBucket(),
-                        )
-                    }
-                    Prepared(routedHops, firstHopDest)
-                }
-            }
-        } ?: return
-        when (val pkt = sphinx.wrap(prepared.routedHops, wire)) {
+        when (path) {
+            is AppResult.Failure -> return MessageRepository.STATUS_QUEUED
             is AppResult.Success -> {
-                val sendResult = reticulum.send(prepared.firstHopDest, sphinx.encode(pkt.value))
-                val status = if (sendResult is AppResult.Success) {
-                    MessageRepository.STATUS_SENT
-                } else {
-                    SecureLog.w(TAG, "reticulum.send failed on MAX_PRIVACY path: ${(sendResult as? AppResult.Failure)?.message}")
-                    MessageRepository.STATUS_QUEUED
+                val selectedHops = when {
+                    path.value.hops.size > SphinxLayer.HOPS -> path.value.hops.take(SphinxLayer.HOPS)
+                    path.value.hops.size < SphinxLayer.HOPS -> {
+                        SecureLog.w(TAG, "insufficient_hops: ${path.value.hops.size} < ${SphinxLayer.HOPS}")
+                        return MessageRepository.STATUS_FAILED
+                    }
+                    else -> path.value.hops
                 }
-                mutex.withLock { messages.mark(id, status) }
+                val firstHopDest = selectedHops.first().peer.meshId.copyOf(SphinxLayer.DEST_LEN)
+                val hopMeshIds = selectedHops.map { it.peer.meshId }
+                val dests = sphinxHopDestinations(hopMeshIds, destinationMeshId)
+                val routedHops = selectedHops.mapIndexed { i, selectedHop ->
+                    SphinxLayer.MixHop(
+                        publicKey = selectedHop.peer.mixPublicKey,
+                        destinationHash = dests[i],
+                        delayBucket = RoutingProfile.MAX_PRIVACY.sampleDelayBucket(),
+                    )
+                }
+                return when (val pkt = sphinx.wrap(routedHops, wire)) {
+                    is AppResult.Success -> {
+                        val sendResult = reticulum.send(firstHopDest, sphinx.encode(pkt.value))
+                        if (sendResult is AppResult.Success) {
+                            MessageRepository.STATUS_SENT
+                        } else {
+                            SecureLog.w(TAG, "reticulum.send failed on MAX_PRIVACY path: ${(sendResult as? AppResult.Failure)?.message}")
+                            MessageRepository.STATUS_QUEUED
+                        }
+                    }
+                    is AppResult.Failure -> MessageRepository.STATUS_QUEUED
+                }
             }
-            is AppResult.Failure -> mutex.withLock { messages.mark(id, MessageRepository.STATUS_QUEUED) }
         }
     }
 

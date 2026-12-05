@@ -51,7 +51,7 @@ class PathSelector @Inject constructor(
         val geographicRegion: String,
         val rfNeighbourhood: String?,
         val inviteLineage: String?,
-        /** False when [LoopProbeTracker] has never recorded a sample; skip loop/RTT hard-rejects. */
+        /** False unless [LoopProbeTracker.hasSamplesFor] this hop's meshId; skip loop/RTT hard-rejects. */
         val loopMetricsSampled: Boolean = true,
     )
 
@@ -280,9 +280,10 @@ class PathSelector @Inject constructor(
         if (knownNeighbourhoods.toSet().size != knownNeighbourhoods.size) return true
         val knownLineages = hops.mapNotNull { it.inviteLineage?.takeIf { n -> n.isNotBlank() } }
         if (knownLineages.toSet().size != knownLineages.size) return true
-        if (hops.any { it.loopMetricsSampled }) {
-            if (hops.any { it.loopFailRate > LOOP_FAIL_MAX }) return true
-            val rtt = hops.sumOf { it.estimatedRttMs }
+        val sampled = hops.filter { it.loopMetricsSampled }
+        if (sampled.any { it.loopFailRate > LOOP_FAIL_MAX }) return true
+        if (sampled.isNotEmpty()) {
+            val rtt = sampled.sumOf { it.estimatedRttMs }
             if (rtt > rttBudgetMs) return true
         }
         // AU hard-reject on ALL hops, not just the exit. Immutable vs user config.
@@ -306,8 +307,10 @@ class PathSelector @Inject constructor(
         val links = hops.map { it.inboundBearer }
         val diversity = diversityScorer.score(links)
         val regions = hops.map { it.geographicRegion }.toSet().size
-        val latencyPenalty = hops.sumOf { it.estimatedRttMs }.toDouble() / LATENCY_DIVISOR
-        val loopPenalty = hops.sumOf { it.loopFailRate } * LOOP_PENALTY_WEIGHT
+        val latencyPenalty = hops.filter { it.loopMetricsSampled }
+            .sumOf { it.estimatedRttMs }.toDouble() / LATENCY_DIVISOR
+        val loopPenalty = hops.filter { it.loopMetricsSampled }
+            .sumOf { it.loopFailRate } * LOOP_PENALTY_WEIGHT
         val compel = compellabilityScorer.penalty(links, profile.alpha)
         val unknownDiversity = hops.count { it.rfNeighbourhood.isNullOrBlank() } +
             hops.count { it.inviteLineage.isNullOrBlank() }

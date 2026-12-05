@@ -19,6 +19,7 @@ import com.privacymesh.core.routing.AdvancedRoutingConfig
 import com.privacymesh.core.routing.BearerDiversityScorer
 import com.privacymesh.core.routing.CompellabilityScorer
 import com.privacymesh.core.routing.PathSelector
+import com.privacymesh.core.routing.LoopProbeDispatcher
 import com.privacymesh.core.routing.LoopProbeTracker
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.wipe
@@ -56,7 +57,8 @@ object DesktopModule {
         single { BearerDiversityScorer() }
         single { AdvancedRoutingConfig.DEFAULT }
         single { PathSelector(get(), get(), get(), get()) }
-        single { SphinxLayer() }
+        single { SphinxLayer(get()) }
+        single { LoopProbeDispatcher(get(), get(), get(), get(), get(), get(), get()) }
         single { LxmfSealedEnvelope() }
         single { get<AppDatabase>().conversationDao() }
         single { get<AppDatabase>().messageDao() }
@@ -71,9 +73,9 @@ object DesktopModule {
         single { TcpBearerManager() }
         single { TorBearerManager() }
         single { BearerManager(listOf(get<TcpBearerManager>(), get<TorBearerManager>())) }
-        single { InboundPacketHandler(get(), get(), get(), get()) }
+        single { InboundPacketHandler(get(), get(), get(), get(), get(), get()) }
         single<BootstrapClient?> { null } // disabled by default; set serverHost to enable
-        single { DesktopDaemon(get(), get(), get(), get(), get(), get(), get(), get()) }
+        single { DesktopDaemon(get(), get(), get(), get(), get(), get(), get(), get(), get()) }
         single {
             DesktopTunnelManager(
                 config = DesktopTunnelConfig(),

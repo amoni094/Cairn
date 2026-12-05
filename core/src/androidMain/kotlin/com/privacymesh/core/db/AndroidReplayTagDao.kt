@@ -27,4 +27,6 @@ internal class AndroidReplayTagDao(
     override suspend fun wipeAll() {
         room.wipeAll()
     }
+
+    override suspend fun deleteOldest(limit: Int): Int = room.deleteOldest(limit)
 }

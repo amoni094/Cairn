@@ -4,10 +4,14 @@ import javax.inject.Inject
 import javax.inject.Singleton
 
 import com.privacymesh.core.crypto.KeyManager
+import com.privacymesh.core.crypto.NaclBridge
 import com.privacymesh.core.crypto.ReplayCache
 import com.privacymesh.core.crypto.SphinxLayer
+import com.privacymesh.core.routing.LoopProbeDispatcher
+import com.privacymesh.core.routing.LoopProbeTracker
 import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
+import com.privacymesh.core.util.SecureLog
 import com.privacymesh.core.util.constantTimeEquals
 import com.privacymesh.core.util.wipe
 import kotlinx.coroutines.delay
@@ -28,9 +32,11 @@ fun interface MeshLocalDelivery {
  * Order: replay tag from DH only → [ReplayCache.seen] → [SphinxLayer.processHop]
  * → [ReplayCache.checkAndRemember] on success (losers of the race drop) → forward.
  *
- * After peel: dest == self delivers inner locally. hopsFromExit <= 1 is the
- * exit mix and forwards the inner plaintext (TUN/LXMF), never a re-encoded
- * Sphinx packet. Relays (hopsFromExit > 1) forward the remaining onion.
+ * After peel: dest == self delivers inner locally (TUN frames or loop-probe ACKs).
+ * hopsFromExit <= 1 is the exit mix and forwards the inner plaintext (TUN/LXMF),
+ * never a re-encoded Sphinx packet. Relays (hopsFromExit > 1) forward the remaining onion.
+ *
+ * Peel DH uses [NaclBridge.curve25519DH] inside [SphinxLayer] when libsodium is loaded.
  */
 @Singleton
 class InboundPacketHandler(
@@ -38,16 +44,31 @@ class InboundPacketHandler(
     private val replay: ReplayCache,
     private val keys: KeyManager,
     private val reticulum: ReticulumBridge,
+    private val nacl: NaclBridge,
+    private val loopProbes: LoopProbeTracker,
     initialEngine: MeshLocalDelivery? = null,
 ) {
     @Volatile
     private var engine: MeshLocalDelivery? = initialEngine
+
+    @Volatile
+    private var loggedSoftwarePeel = false
+
     @Inject constructor(
         sphinx: SphinxLayer,
         replay: ReplayCache,
         keys: KeyManager,
         reticulum: ReticulumBridge,
-    ) : this(sphinx, replay, keys, reticulum, null)
+        nacl: NaclBridge,
+        loopProbes: LoopProbeTracker,
+    ) : this(sphinx, replay, keys, reticulum, nacl, loopProbes, null)
+
+    init {
+        if (!nacl.isAvailable && !loggedSoftwarePeel) {
+            loggedSoftwarePeel = true
+            SecureLog.w(TAG, "libsodium unavailable; Sphinx peel uses variable-time software X25519")
+        }
+    }
 
     /** Bind the live TUN engine after VpnService / desktop tunnel start. */
     fun bindEngine(delivery: MeshLocalDelivery) {
@@ -81,7 +102,9 @@ class InboundPacketHandler(
                             val dest = peeled.value.nextDestination
                             val inner = peeled.value.packet.payload
                             if (us != null && dest.constantTimeEquals(us)) {
-                                if (inner.size >= TUNNEL_FRAME_MAGIC_LEN &&
+                                if (LoopProbeDispatcher.isProbe(inner)) {
+                                    LoopProbeDispatcher.recordAck(loopProbes, inner)
+                                } else if (inner.size >= TUNNEL_FRAME_MAGIC_LEN &&
                                     inner[0] == TUNNEL_FRAME_MAGIC_0 &&
                                     inner[1] == TUNNEL_FRAME_MAGIC_1
                                 ) {
@@ -108,6 +131,7 @@ class InboundPacketHandler(
     private fun epochDay(): Long = System.currentTimeMillis() / 86_400_000L
 
     private companion object {
+        const val TAG = "InboundPacketHandler"
         /** Must match [com.privacymesh.tunnel.MeshTunnelFrame] magic 0xC0DE. */
         const val TUNNEL_FRAME_MAGIC_LEN: Int = 2
         val TUNNEL_FRAME_MAGIC_0: Byte = 0xC0.toByte()

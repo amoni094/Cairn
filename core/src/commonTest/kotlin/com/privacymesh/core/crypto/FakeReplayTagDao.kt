@@ -38,4 +38,11 @@ internal class FakeReplayTagDao : ReplayTagDao {
     override suspend fun wipeAll() {
         rows.clear()
     }
+
+    override suspend fun deleteOldest(limit: Int): Int {
+        if (limit <= 0) return 0
+        val n = limit.coerceAtMost(rows.size)
+        repeat(n) { rows.removeAt(0) }
+        return n
+    }
 }

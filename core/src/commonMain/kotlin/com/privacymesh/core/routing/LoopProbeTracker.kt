@@ -8,8 +8,9 @@ import javax.inject.Singleton
 /**
  * Running loop-probe stats used by [PathSelector] diversity checks.
  *
- * TODO: send a Sphinx loop to self and record [LoopProbeResult] RTT / failure.
- * This skeleton only stores results when [record] is called.
+ * Samples are per-peer. [hasSamplesFor] is the gate PathSelector uses before
+ * applying loop-fail / RTT hard-rejects — a probe of peer A must not make
+ * peer B look healthy.
  */
 data class LoopProbeResult(
     val peerId: ByteArray,
@@ -21,13 +22,23 @@ data class LoopProbeResult(
 class LoopProbeTracker @Inject constructor() {
     private val samples = ConcurrentHashMap<String, ArrayDeque<LoopProbeResult>>()
 
-    /** True after at least one [record] call. Starts false — PathSelector must not hard-reject on empty stats. */
-    @Volatile
-    var hasSamples: Boolean = false
-        private set
+    /** True after at least one [record] for any peer. Prefer [hasSamplesFor]. */
+    val hasSamples: Boolean
+        get() = samples.values.any { deque -> synchronized(deque) { deque.isNotEmpty() } }
+
+    /** True only if [meshId] itself has at least one recorded sample. */
+    fun hasSamplesFor(meshId: ByteArray): Boolean {
+        val deque = samples[hex(meshId)] ?: return false
+        synchronized(deque) { return deque.isNotEmpty() }
+    }
+
+    /** Hex-key form of [hasSamplesFor] for callers that already hex the id. */
+    fun hasSamplesFor(meshId: String): Boolean {
+        val deque = samples[meshId] ?: return false
+        synchronized(deque) { return deque.isNotEmpty() }
+    }
 
     fun record(result: LoopProbeResult) {
-        hasSamples = true
         val key = hex(result.peerId)
         val deque = samples.getOrPut(key) { ArrayDeque() }
         synchronized(deque) {

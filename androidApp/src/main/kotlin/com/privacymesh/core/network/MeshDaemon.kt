@@ -17,6 +17,7 @@ import com.privacymesh.core.crypto.ReplayCache
 import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.db.AppDatabase
 import com.privacymesh.core.messaging.DraftQueue
+import com.privacymesh.core.routing.LoopProbeDispatcher
 import com.privacymesh.core.network.bearers.BleBearerManager
 import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.routing.RoutingProfile
@@ -25,13 +26,11 @@ import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
-import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlin.random.Random
 
@@ -51,6 +50,7 @@ class MeshDaemon : Service() {
     @Inject lateinit var replayCache: ReplayCache
     @Inject lateinit var inbound: InboundPacketHandler
     @Inject lateinit var draftQueue: DraftQueue
+    @Inject lateinit var loopProbeDispatcher: LoopProbeDispatcher
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var restartAttempt = 0
@@ -86,14 +86,15 @@ class MeshDaemon : Service() {
     }
 
     override fun onDestroy() {
-        runBlocking {
-            withTimeoutOrNull(WIPE_TIMEOUT_MS) {
-                withContext(NonCancellable + Dispatchers.IO) {
-                    runCatching { bearers.stopAll() }
-                    reticulum.shutdown()
-                    database.wipeWal()
-                    keyManager.wipeSessionKeys()
-                }
+        runBlocking(Dispatchers.IO) {
+            val finished = withTimeoutOrNull(WIPE_TIMEOUT_MS) {
+                runCatching { bearers.stopAll() }
+                reticulum.shutdown()
+                database.wipeWal()
+                keyManager.wipeSessionKeys()
+            }
+            if (finished == null) {
+                SecureLog.w(TAG, "wipe timed out after ${WIPE_TIMEOUT_MS}ms; continuing")
             }
         }
         scope.cancel()
@@ -120,6 +121,7 @@ class MeshDaemon : Service() {
                 updateNotification(preferences.profile())
                 scope.launch { rotateMixKeyLoop() }
                 scope.launch { sendSignedAnnounce() }
+                scope.launch { loopProbeDispatcher.runForever() }
                 return
             }
             restartAttempt += 1

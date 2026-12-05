@@ -27,4 +27,7 @@ interface RoomReplayTagDao {
 
     @Query("DELETE FROM replay_tags")
     suspend fun wipeAll()
+
+    @Query("DELETE FROM replay_tags WHERE id IN (SELECT id FROM replay_tags ORDER BY inserted_at ASC LIMIT :limit)")
+    suspend fun deleteOldest(limit: Int): Int
 }

@@ -13,17 +13,20 @@ import kotlinx.coroutines.withContext
 
 /**
  * SQLCipher-backed replay tags with an in-memory Bloom for the fast path.
- * Persistent across process restarts. Wiped only on key rotation, never
- * independently. Tag comparison is constant-time.
+ * Persistent across process restarts. When the store nears [MAX_REPLAY_TAGS],
+ * oldest tags are evicted instead of fail-closing all inbound.
  */
 @Singleton
-class ReplayCache @Inject constructor(
+class ReplayCache(
     private val dao: ReplayTagDao,
+    private val maxTags: Int = MAX_REPLAY_TAGS,
+    private val evictThreshold: Int = EVICT_THRESHOLD,
 ) {
+    @Inject constructor(dao: ReplayTagDao) : this(dao, MAX_REPLAY_TAGS, EVICT_THRESHOLD)
+
     private val mutex = Mutex()
     private val bloom = BooleanArray(BLOOM_BITS)
     private var tagCount = 0
-    private var saturated = false
 
     /**
      * Reload Bloom bits from SQLCipher. Call once after FGS boot so process
@@ -32,18 +35,13 @@ class ReplayCache @Inject constructor(
     suspend fun warmup() = withContext(Dispatchers.IO) {
         mutex.withLock {
             rebuildBloom()
-            // Tags are pruned only on identity rotation (wipeOnKeyRotation)
-            if (tagCount >= MAX_REPLAY_TAGS) {
-                saturated = true
-                SecureLog.w(TAG, "replay tag store over cap; dropping inbound until identity rotation")
-            }
+            evictIfNeeded()
         }
     }
 
     /** True if [tag] is already stored in any epoch. [epoch] is unused for membership. */
     suspend fun seen(tag: ByteArray, epoch: Long): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (saturated) return@withLock true
             if (!bloomMaybe(tag)) return@withLock false
             dao.count(tag) > 0
         }
@@ -59,10 +57,6 @@ class ReplayCache @Inject constructor(
     /** True if [tag] was already recorded in any epoch. Records it otherwise. Atomic under [mutex]. */
     suspend fun checkAndRemember(tag: ByteArray, epoch: Long): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
-            if (saturated || tagCount >= MAX_REPLAY_TAGS) {
-                saturated = true
-                return@withLock true
-            }
             if (bloomMaybe(tag) && dao.count(tag) > 0) {
                 return@withLock true
             }
@@ -77,17 +71,11 @@ class ReplayCache @Inject constructor(
     suspend fun wipeOnKeyRotation() = withContext(Dispatchers.IO) {
         mutex.withLock {
             dao.wipeAll()
-            saturated = false
             rebuildBloom()
         }
     }
 
     private suspend fun record(tag: ByteArray, epoch: Long) {
-        if (tagCount >= MAX_REPLAY_TAGS) {
-            saturated = true
-            SecureLog.w(TAG, "replay tag store over cap; dropping inbound until identity rotation")
-            return
-        }
         bloomInsert(tag)
         dao.insert(
             ReplayTagEntity(
@@ -97,6 +85,17 @@ class ReplayCache @Inject constructor(
             ),
         )
         tagCount += 1
+        evictIfNeeded()
+    }
+
+    private suspend fun evictIfNeeded() {
+        if (tagCount < evictThreshold) return
+        val keep = (maxTags / 2).coerceAtLeast(1)
+        val drop = (tagCount - keep).coerceAtLeast(0)
+        if (drop <= 0) return
+        dao.deleteOldest(drop)
+        rebuildBloom()
+        SecureLog.w(TAG, "evicted oldest replay tags; remaining=$tagCount")
     }
 
     private suspend fun rebuildBloom() {
@@ -128,7 +127,8 @@ class ReplayCache @Inject constructor(
     companion object {
         private const val TAG = "ReplayCache"
         private const val BLOOM_BITS = 1 shl 16
-        private const val MAX_REPLAY_TAGS = 500_000
+        internal const val MAX_REPLAY_TAGS = 500_000
+        internal const val EVICT_THRESHOLD = 400_000
         private val BLOOM_K1 = HkdfSha256.derive(
             ByteArray(32) { 0x01 }, "replay-bloom-k1", 32,
         )
