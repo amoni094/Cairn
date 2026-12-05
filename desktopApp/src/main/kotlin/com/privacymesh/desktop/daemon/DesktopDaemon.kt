@@ -8,7 +8,9 @@ import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.InboundPacketHandler
 import com.privacymesh.core.network.ReticulumBridge
 import com.privacymesh.core.routing.BearerType
+import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
+import com.privacymesh.desktop.bootstrap.BootstrapClient
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -28,6 +30,7 @@ class DesktopDaemon(
     private val keys: KeyManager,
     private val replayCache: ReplayCache,
     private val inbound: InboundPacketHandler,
+    private val bootstrapClient: BootstrapClient? = null,
 ) {
     private var scope: CoroutineScope? = null
     private val lifecycle = Mutex()
@@ -40,6 +43,17 @@ class DesktopDaemon(
         runCatching { replayCache.warmup() }
         started.wireInbound()
         bearers.startAll()
+        bootstrapClient?.let { client ->
+            runCatching {
+                val pub = when (val r = keys.identityPublicKey()) {
+                    is AppResult.Success -> r.value
+                    is AppResult.Failure -> error(r.message)
+                }
+                client.register(pub)
+                val foundPeers = client.queryPeers()
+                SecureLog.i(TAG) { "bootstrap: found ${foundPeers.size} peers" }
+            }.onFailure { SecureLog.w(TAG, "bootstrap contact failed") }
+        }
         reticulum.announce()
         started.launch {
             SecureLog.i(TAG) { "desktop daemon running" }

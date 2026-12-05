@@ -25,6 +25,7 @@ import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.wipe
 import com.privacymesh.desktop.bearers.TcpBearerManager
 import com.privacymesh.desktop.bearers.TorBearerManager
+import com.privacymesh.desktop.bootstrap.BootstrapClient
 import com.privacymesh.desktop.daemon.DesktopDaemon
 import com.privacymesh.desktop.prefs.FileMeshPreferences
 import com.privacymesh.desktop.tun.DesktopTunnelConfig
@@ -73,7 +74,8 @@ object DesktopModule {
         single { TorBearerManager() }
         single { BearerManager(listOf(get<TcpBearerManager>(), get<TorBearerManager>())) }
         single { InboundPacketHandler(get(), get(), get(), get()) }
-        single { DesktopDaemon(get(), get(), get(), get(), get(), get()) }
+        single<BootstrapClient?> { null } // disabled by default; set serverHost to enable
+        single { DesktopDaemon(get(), get(), get(), get(), get(), get(), get()) }
         single {
             DesktopTunnelManager(
                 config = DesktopTunnelConfig(),
