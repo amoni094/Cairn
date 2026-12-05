@@ -6,6 +6,8 @@ import com.privacymesh.core.db.entities.MessageEntity
 import com.privacymesh.core.messaging.ConversationManager
 import com.privacymesh.core.messaging.DraftQueue
 import com.privacymesh.core.messaging.MessageRepository
+import com.privacymesh.core.routing.PathSelector
+import com.privacymesh.core.routing.RouteProposal
 import com.privacymesh.core.util.AppResult
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
@@ -23,9 +25,19 @@ class ConversationViewModel @Inject constructor(
     private val messages: MessageRepository,
     private val conversations: ConversationManager,
     private val drafts: DraftQueue,
+    private val pathSelector: PathSelector,
 ) : ViewModel() {
     private val conversationId = MutableStateFlow(0L)
     val error = MutableStateFlow<String?>(null)
+    val pendingProposal = MutableStateFlow<RouteProposal?>(null)
+
+    init {
+        viewModelScope.launch {
+            pathSelector.routeProposalFlow.collect { proposal ->
+                pendingProposal.value = proposal
+            }
+        }
+    }
 
     @OptIn(ExperimentalCoroutinesApi::class)
     val timeline: StateFlow<List<MessageEntity>> = conversationId.flatMapLatest { id ->
@@ -45,5 +57,15 @@ class ConversationViewModel @Inject constructor(
                 is AppResult.Failure -> error.value = r.message
             }
         }
+    }
+
+    /**
+     * Completes the pending [RouteProposal]. true sends, false queues.
+     * Does not expose hop peer identities.
+     */
+    fun resolveProposal(sendNow: Boolean) {
+        val proposal = pendingProposal.value ?: return
+        proposal.approval.complete(sendNow)
+        pendingProposal.value = null
     }
 }

@@ -10,6 +10,8 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.Window
+import com.privacymesh.core.routing.PathSelector
+import com.privacymesh.core.routing.RouteProposal
 import com.privacymesh.desktop.daemon.DesktopDaemon
 import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
@@ -22,11 +24,16 @@ import org.koin.core.context.GlobalContext
 fun App(onClose: () -> Unit) {
     val koin = GlobalContext.get()
     val daemon = remember { koin.get<DesktopDaemon>() }
+    val pathSelector = remember { koin.get<PathSelector>() }
     val scope = rememberCoroutineScope()
     var screen by remember { mutableStateOf<DesktopScreen>(DesktopScreen.Home) }
+    var pendingProposal by remember { mutableStateOf<RouteProposal?>(null) }
 
     LaunchedEffect(Unit) {
         daemon.start()
+    }
+    LaunchedEffect(pathSelector) {
+        pathSelector.routeProposalFlow.collect { pendingProposal = it }
     }
     DisposableEffect(Unit) {
         onDispose {
@@ -53,6 +60,23 @@ fun App(onClose: () -> Unit) {
                 )
                 is DesktopScreen.Settings -> SettingsScreen(
                     onBack = { screen = DesktopScreen.Home },
+                    onOpenAdvanced = { screen = DesktopScreen.AdvancedConfig },
+                )
+                is DesktopScreen.AdvancedConfig -> AdvancedConfigScreen(
+                    onBack = { screen = DesktopScreen.Settings },
+                )
+            }
+            pendingProposal?.let { proposal ->
+                RouteApprovalDialog(
+                    proposal = proposal,
+                    onSendNow = {
+                        proposal.approval.complete(true)
+                        pendingProposal = null
+                    },
+                    onQueue = {
+                        proposal.approval.complete(false)
+                        pendingProposal = null
+                    },
                 )
             }
         }

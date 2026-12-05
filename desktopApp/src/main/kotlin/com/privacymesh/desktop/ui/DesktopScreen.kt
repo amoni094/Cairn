@@ -5,4 +5,5 @@ sealed interface DesktopScreen {
     data object Home : DesktopScreen
     data class Conversation(val conversationId: Long) : DesktopScreen
     data object Settings : DesktopScreen
+    data object AdvancedConfig : DesktopScreen
 }

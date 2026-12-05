@@ -1,5 +1,6 @@
 package com.privacymesh.core.network
 
+import com.privacymesh.core.routing.AdvancedRoutingConfig
 import com.privacymesh.core.routing.RoutingProfile
 import kotlinx.coroutines.flow.Flow
 
@@ -21,11 +22,24 @@ interface MeshPreferences {
     suspend fun setProfile(profile: RoutingProfile)
     suspend fun setFlag(keyName: String, value: Boolean)
 
+    /**
+     * Load persisted advanced routing config. Missing or corrupt storage returns
+     * [AdvancedRoutingConfig.DEFAULT] (identical to pre-config PathSelector behaviour).
+     */
+    suspend fun advancedRoutingConfig(): AdvancedRoutingConfig
+
+    /**
+     * Persist [config] as JSON. Does not bypass AU hard-reject, Sphinx, ReplayCache,
+     * or envelope encryption — those are enforced in PathSelector / DraftQueue.
+     */
+    suspend fun setAdvancedRoutingConfig(config: AdvancedRoutingConfig)
+
     companion object {
         const val KEY_MESH_RELAY = "mesh_relay"
         const val KEY_TOR_RELAY = "tor_relay"
         const val KEY_TOR_BRIDGE = "tor_bridge"
         const val KEY_MAILBOX = "mailbox"
         const val KEY_INTERNET_RELAY = "internet_relay"
+        const val KEY_ADVANCED_ROUTING = "advanced_routing"
     }
 }

@@ -18,7 +18,7 @@ import kotlinx.coroutines.launch
 import org.koin.core.context.GlobalContext
 
 @Composable
-fun SettingsScreen(onBack: () -> Unit) {
+fun SettingsScreen(onBack: () -> Unit, onOpenAdvanced: () -> Unit) {
     val prefs = remember { GlobalContext.get().get<MeshPreferences>() }
     val profile by prefs.profileFlow.collectAsState(initial = RoutingProfile.MAX_PRIVACY)
     val meshRelay by prefs.meshRelay.collectAsState(initial = false)
@@ -53,5 +53,9 @@ fun SettingsScreen(onBack: () -> Unit) {
         FlagRow("Internet relay", internetRelay) {
             scope.launch { prefs.setFlag(MeshPreferences.KEY_INTERNET_RELAY, it) }
         }
+        Button(
+            onClick = onOpenAdvanced,
+            modifier = Modifier.padding(8.dp),
+        ) { Text("Advanced Config") }
     }
 }

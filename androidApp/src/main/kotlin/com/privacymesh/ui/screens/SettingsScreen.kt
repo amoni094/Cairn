@@ -32,6 +32,7 @@ import com.privacymesh.viewmodel.SettingsViewModel
 @Composable
 fun SettingsScreen(
     onOpenProfiles: () -> Unit,
+    onOpenAdvanced: () -> Unit,
     onBack: () -> Unit,
     vm: SettingsViewModel = hiltViewModel(),
 ) {
@@ -64,6 +65,15 @@ fun SettingsScreen(
                 supportingContent = { ProfileBadge(profile) },
                 trailingContent = {
                     TextButton(onClick = onOpenProfiles) { Text("Change") }
+                },
+            )
+            ListItem(
+                headlineContent = { Text("Advanced Config") },
+                supportingContent = {
+                    Text("Per-hop bearers, exclusions, routing tables, live route approval")
+                },
+                trailingContent = {
+                    TextButton(onClick = onOpenAdvanced) { Text("Open") }
                 },
             )
             HorizontalDivider()

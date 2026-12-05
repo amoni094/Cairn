@@ -1,6 +1,8 @@
 package com.privacymesh.desktop.prefs
 
 import com.privacymesh.core.network.MeshPreferences
+import com.privacymesh.core.routing.AdvancedRoutingConfig
+import com.privacymesh.core.routing.AdvancedRoutingConfigJson
 import com.privacymesh.core.routing.RoutingProfile
 import java.io.File
 import java.util.Properties
@@ -19,6 +21,7 @@ class FileMeshPreferences(
     configDir: File,
 ) : MeshPreferences {
     private val file = File(configDir, FILE_NAME)
+    private val jsonFile = File(configDir, JSON_FILE_NAME)
     private val mutex = Mutex()
     private val propsFlow = MutableStateFlow(load())
 
@@ -55,6 +58,27 @@ class FileMeshPreferences(
         }
     }
 
+    override suspend fun advancedRoutingConfig(): AdvancedRoutingConfig = mutex.withLock {
+        if (jsonFile.exists()) {
+            val text = jsonFile.readText()
+            if (text.isNotBlank()) return@withLock AdvancedRoutingConfigJson.decode(text)
+        }
+        val raw = propsFlow.value.getProperty(MeshPreferences.KEY_ADVANCED_ROUTING)
+        if (raw.isNullOrBlank()) AdvancedRoutingConfig.DEFAULT else AdvancedRoutingConfigJson.decode(raw)
+    }
+
+    override suspend fun setAdvancedRoutingConfig(config: AdvancedRoutingConfig) {
+        mutex.withLock {
+            val json = AdvancedRoutingConfigJson.encode(config)
+            jsonFile.parentFile?.mkdirs()
+            jsonFile.writeText(json)
+            val props = load()
+            props.setProperty(MeshPreferences.KEY_ADVANCED_ROUTING, json)
+            store(props)
+            propsFlow.value = props
+        }
+    }
+
     private fun flag(key: String): Flow<Boolean> =
         propsFlow.map { it.getProperty(key, "false").toBoolean() }
 
@@ -81,6 +105,7 @@ class FileMeshPreferences(
 
     companion object {
         private const val FILE_NAME = "settings.properties"
+        private const val JSON_FILE_NAME = "prefs.json"
         private const val KEY_PROFILE = "routing_profile"
     }
 }

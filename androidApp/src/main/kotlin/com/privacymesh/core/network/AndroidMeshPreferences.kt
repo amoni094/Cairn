@@ -4,6 +4,8 @@ import android.content.Context
 import androidx.datastore.preferences.core.booleanPreferencesKey
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
+import com.privacymesh.core.routing.AdvancedRoutingConfig
+import com.privacymesh.core.routing.AdvancedRoutingConfigJson
 import com.privacymesh.core.routing.RoutingProfile
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
@@ -50,6 +52,17 @@ class AndroidMeshPreferences @Inject constructor(
         context.meshStore.edit { it[key] = value }
     }
 
+    override suspend fun advancedRoutingConfig(): AdvancedRoutingConfig {
+        val raw = context.meshStore.data.map { it[KEY_ADVANCED_ROUTING_PREF] }.first()
+        if (raw.isNullOrBlank()) return AdvancedRoutingConfig.DEFAULT
+        return AdvancedRoutingConfigJson.decode(raw)
+    }
+
+    override suspend fun setAdvancedRoutingConfig(config: AdvancedRoutingConfig) {
+        val json = AdvancedRoutingConfigJson.encode(config)
+        context.meshStore.edit { it[KEY_ADVANCED_ROUTING_PREF] = json }
+    }
+
     private fun flag(key: androidx.datastore.preferences.core.Preferences.Key<Boolean>): Flow<Boolean> =
         context.meshStore.data.map { it[key] ?: false }
 
@@ -60,5 +73,6 @@ class AndroidMeshPreferences @Inject constructor(
         private val KEY_TOR_BRIDGE_PREF = booleanPreferencesKey(MeshPreferences.KEY_TOR_BRIDGE)
         private val KEY_MAILBOX_PREF = booleanPreferencesKey(MeshPreferences.KEY_MAILBOX)
         private val KEY_INTERNET_RELAY_PREF = booleanPreferencesKey(MeshPreferences.KEY_INTERNET_RELAY)
+        private val KEY_ADVANCED_ROUTING_PREF = stringPreferencesKey(MeshPreferences.KEY_ADVANCED_ROUTING)
     }
 }

@@ -1,27 +1,47 @@
 package com.privacymesh.core.routing
 
-import javax.inject.Inject
-import javax.inject.Singleton
-
+import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapablePeer
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
 import java.security.SecureRandom
+import javax.inject.Inject
+import javax.inject.Singleton
 import kotlin.math.max
+import kotlinx.coroutines.CompletableDeferred
+import kotlinx.coroutines.flow.MutableSharedFlow
+import kotlinx.coroutines.flow.SharedFlow
+import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.withTimeoutOrNull
 
 /**
- * Bearer-agnostic 3-hop path selection. No bearer is pinned to a hop slot.
+ * Bearer-agnostic mix path selection. No bearer is pinned to a hop slot unless
+ * [AdvancedRoutingConfig] forces or excludes modalities.
  *
- * Hard rejects: shared RF neighbourhood, shared invite-lineage, loop-fail > 10%,
- * estimated RTT over the profile budget. Surviving paths are scored then sampled
- * uniformly from the top quartile — never the single best path.
+ * Hard rejects (cannot be disabled by config): AU jurisdiction on every hop,
+ * shared RF neighbourhood, shared invite-lineage, loop-fail above threshold,
+ * estimated RTT over the profile budget, non-MIX_CAPABLE peers, zero-hop paths.
+ *
+ * Surviving paths are scored then sampled uniformly from the top quartile —
+ * never the single best path.
+ *
+ * [AdvancedRoutingConfig.DEFAULT] produces the same selection behaviour as the
+ * pre-config PathSelector (3 mix hops, RF mix-capable, AU-free, no approval).
  */
 @Singleton
 class PathSelector @Inject constructor(
     private val compellabilityScorer: CompellabilityScorer,
     private val diversityScorer: BearerDiversityScorer,
+    private val preferences: MeshPreferences,
+    private val config: AdvancedRoutingConfig = AdvancedRoutingConfig.DEFAULT,
 ) {
     private val rng = SecureRandom()
+    private val _routeProposalFlow = MutableSharedFlow<RouteProposal>(
+        extraBufferCapacity = PROPOSAL_BUFFER,
+    )
+
+    /** Live route-approval stream. UI must not display mesh IDs, keys, or IPs. */
+    val routeProposalFlow: SharedFlow<RouteProposal> = _routeProposalFlow.asSharedFlow()
 
     data class CandidateHop(
         val peer: MixCapablePeer,
@@ -37,53 +57,200 @@ class PathSelector @Inject constructor(
         val hops: List<CandidateHop>,
         val score: Double,
         val profile: RoutingProfile,
+        val hopCipherSuites: List<HopCipherSuite> = emptyList(),
     )
 
     /**
-     * Select a path or queue. Never flush over a path that failed neighbourhood
-     * or invite-lineage checks, regardless of queue age.
+     * Select a path or queue. Never flush over a path that failed neighbourhood,
+     * invite-lineage, AU, or mix-capable checks, regardless of queue age.
+     *
+     * When [AdvancedRoutingConfig.requireRouteApproval] is true, emits a
+     * [RouteProposal] and suspends until the UI completes [RouteProposal.approval]
+     * or [AdvancedRoutingConfig.approvalTimeoutMs] elapses.
+     *
+     * @param destinationMeshId 16-byte peer id used to look up [RoutingTable] entries;
+     *   null skips table lookup.
+     * @param messageId outbound message row id shown on the approval dialog.
+     * @param configOverride test/hook override; production passes null and reads prefs.
      */
-    fun select(
+    suspend fun select(
         profile: RoutingProfile,
         candidates: List<CandidateHop>,
-        minSurvivors: Int = if (profile == RoutingProfile.MAX_PRIVACY) 8 else 2,
+        destinationMeshId: ByteArray? = null,
+        messageId: Long = 0L,
+        minSurvivors: Int = if (profile == RoutingProfile.MAX_PRIVACY) {
+            MIN_SURVIVORS_MAX_PRIVACY
+        } else {
+            MIN_SURVIVORS_OTHER
+        },
+        configOverride: AdvancedRoutingConfig? = null,
     ): AppResult<SelectedPath> {
         if (profile != RoutingProfile.MAX_PRIVACY) {
             return AppResult.Failure("PathSelector is only used for MAX_PRIVACY mix paths")
         }
-        val mixable = candidates.filter {
-            it.peer.isMixCapable &&
-                it.peer.interfaceIsRf &&
-                !isAu(it.peer.jurisdiction) &&
-                !isAu(it.geographicRegion)
+        val active = configOverride ?: runCatching { preferences.advancedRoutingConfig() }
+            .getOrDefault(config)
+        val table = matchingTable(active, destinationMeshId)
+        val hopCount = (table?.hopCount ?: active.maxHops).coerceIn(1, RoutingTable.MAX_HOPS)
+        val mixable = candidates.filter { hop ->
+            hop.peer.isMixCapable &&
+                hop.peer.interfaceIsRf &&
+                !isAu(hop.peer.jurisdiction) &&
+                !isAu(hop.geographicRegion)
         }
-        if (mixable.size < 3) {
-            return AppResult.Failure("Fewer than 3 MIX_CAPABLE RF peers; queue and retry")
+        if (mixable.size < hopCount) {
+            return AppResult.Failure("Fewer than $hopCount MIX_CAPABLE RF peers; queue and retry")
         }
-        val rttBudgetMs = 120_000L
+        val pools = ArrayList<List<CandidateHop>>(hopCount)
+        for (i in 0 until hopCount) {
+            val filtered = filterHop(i, hopCount, mixable, active, table)
+            if (filtered.isEmpty()) {
+                return AppResult.Failure("no peers satisfy hop $i constraints — message queued")
+            }
+            pools += filtered
+        }
+        val rttBudgetMs = RTT_BUDGET_MS
         val surviving = mutableListOf<SelectedPath>()
-        val n = mixable.size
-        // Bounded enumeration: sample combinations rather than n^3 for large n.
-        val attempts = max(64, n * 4)
+        val nMax = pools.maxOf { it.size }
+        val attempts = max(MIN_ENUMERATION_ATTEMPTS, nMax * ENUMERATION_FACTOR)
         repeat(attempts) {
-            val h1 = mixable[rng.nextInt(n)]
-            val h2 = mixable[rng.nextInt(n)]
-            val h3 = mixable[rng.nextInt(n)]
-            if (h1.peer.meshId.contentEquals(h2.peer.meshId)) return@repeat
-            if (h1.peer.meshId.contentEquals(h3.peer.meshId)) return@repeat
-            if (h2.peer.meshId.contentEquals(h3.peer.meshId)) return@repeat
-            val hops = listOf(h1, h2, h3)
+            val hops = ArrayList<CandidateHop>(hopCount)
+            var duplicate = false
+            for (i in 0 until hopCount) {
+                val pool = pools[i]
+                val pick = pool[rng.nextInt(pool.size)]
+                if (hops.any { it.peer.meshId.contentEquals(pick.peer.meshId) }) {
+                    duplicate = true
+                    break
+                }
+                hops += pick
+            }
+            if (duplicate || hops.size != hopCount) return@repeat
             if (violatesHardConstraints(hops, rttBudgetMs)) return@repeat
-            surviving += SelectedPath(hops, score(hops, profile), profile)
+            val suites = cipherSuitesFor(table, hopCount)
+            surviving += SelectedPath(hops, score(hops, profile), profile, suites)
         }
-        if (surviving.size < minSurvivors) {
-            SecureLog.d("PathSelector") { "survivors=${surviving.size} < $minSurvivors; queue" }
+        val requiredSurvivors = if (hopCount == 1) MIN_SURVIVORS_SINGLE_HOP else minSurvivors
+        if (surviving.size < requiredSurvivors) {
+            SecureLog.d("PathSelector") { "survivors=${surviving.size} < $requiredSurvivors; queue" }
             return AppResult.Failure("No diverse mix path yet. Message is queued.")
         }
         surviving.sortByDescending { it.score }
-        val quartile = max(1, surviving.size / 4)
+        val quartile = max(1, surviving.size / QUARTILE_DIVISOR)
         val pick = surviving[rng.nextInt(quartile)]
+        if (!active.requireRouteApproval) {
+            return AppResult.Success(pick)
+        }
+        return awaitApproval(pick, messageId, active.approvalTimeoutMs)
+    }
+
+    private suspend fun awaitApproval(
+        pick: SelectedPath,
+        messageId: Long,
+        timeoutMs: Long,
+    ): AppResult<SelectedPath> {
+        val proposal = RouteProposal(
+            messageId = messageId,
+            hops = pick.hops.mapIndexed { index, hop ->
+                RouteProposal.HopSummary(
+                    hopIndex = index,
+                    bearerType = hop.inboundBearer,
+                    jurisdiction = hop.peer.jurisdiction ?: hop.geographicRegion,
+                    compellabilityScore = hop.inboundBearer.compellability,
+                )
+            },
+            approval = CompletableDeferred(),
+        )
+        _routeProposalFlow.emit(proposal)
+        val approved = withTimeoutOrNull(timeoutMs) { proposal.approval.await() }
+        if (approved != true) {
+            if (proposal.approval.isActive) {
+                proposal.approval.cancel()
+            }
+            return AppResult.Failure(FAILURE_ROUTE_REJECTED)
+        }
         return AppResult.Success(pick)
+    }
+
+    private fun matchingTable(
+        active: AdvancedRoutingConfig,
+        destinationMeshId: ByteArray?,
+    ): RoutingTable? {
+        if (destinationMeshId == null || destinationMeshId.size != RoutingTable.MESH_ID_LEN) {
+            return null
+        }
+        return active.routingTables.firstOrNull { table ->
+            table.destinationMeshId.contentEquals(destinationMeshId)
+        }
+    }
+
+    /**
+     * Per-hop candidate filter. AU is always excluded, including when the user
+     * lists AU in [HopConstraint.requiredJurisdictions] (that entry is ignored).
+     *
+     * A destination [RoutingTable] overrides global excluded/forced bearers.
+     * Safety hard-gates (AU, MIX_CAPABLE, RF for MAX_PRIVACY) still apply.
+     */
+    private fun filterHop(
+        hopIndex: Int,
+        hopCount: Int,
+        pool: List<CandidateHop>,
+        active: AdvancedRoutingConfig,
+        table: RoutingTable?,
+    ): List<CandidateHop> {
+        val constraint = table?.hopConstraints?.firstOrNull { it.hopIndex == hopIndex }
+            ?: table?.hopConstraints?.getOrNull(hopIndex)
+        val useTable = table != null
+        return pool.filter { hop ->
+            if (isAu(hop.peer.jurisdiction) || isAu(hop.geographicRegion)) return@filter false
+            if (hop.inboundBearer == BearerType.TOR_AU) return@filter false
+            val bearer = hop.inboundBearer
+            if (!useTable) {
+                if (bearer in active.globalExcludedBearers) return@filter false
+                if (hopIndex == 0 &&
+                    active.globalForcedEntryBearers.isNotEmpty() &&
+                    bearer !in active.globalForcedEntryBearers
+                ) {
+                    return@filter false
+                }
+                if (hopIndex == hopCount - 1 &&
+                    active.globalForcedExitBearers.isNotEmpty() &&
+                    bearer !in active.globalForcedExitBearers
+                ) {
+                    return@filter false
+                }
+            }
+            if (constraint != null) {
+                val requiredB = constraint.requiredBearerTypes
+                if (!requiredB.isNullOrEmpty() && bearer !in requiredB) return@filter false
+                val excludedB = constraint.excludedBearerTypes
+                if (!excludedB.isNullOrEmpty() && bearer in excludedB) return@filter false
+                val requiredJ = constraint.requiredJurisdictions
+                    ?.filterNot { isAu(it) }
+                    ?.map { it.uppercase() }
+                    ?.toSet()
+                    .orEmpty()
+                if (requiredJ.isNotEmpty()) {
+                    val code = (hop.peer.jurisdiction ?: hop.geographicRegion).uppercase()
+                    if (code !in requiredJ) return@filter false
+                }
+                val excludedJ = (constraint.excludedJurisdictions ?: emptySet())
+                    .map { it.uppercase() }
+                    .toSet()
+                val code = (hop.peer.jurisdiction ?: hop.geographicRegion).uppercase()
+                if (code in excludedJ) return@filter false
+            }
+            true
+        }
+    }
+
+    private fun cipherSuitesFor(table: RoutingTable?, hopCount: Int): List<HopCipherSuite> {
+        if (table == null) {
+            return List(hopCount) { HopCipherSuite.DEFAULT }
+        }
+        return (0 until hopCount).map { i ->
+            table.hopConstraints.getOrNull(i)?.cipherSuite ?: HopCipherSuite.DEFAULT
+        }
     }
 
     private fun violatesHardConstraints(hops: List<CandidateHop>, rttBudgetMs: Long): Boolean {
@@ -91,22 +258,23 @@ class PathSelector @Inject constructor(
         if (neighbourhoods.toSet().size != hops.size) return true
         val lineages = hops.map { it.inviteLineage }
         if (lineages.toSet().size != hops.size) return true
-        if (hops.any { it.loopFailRate > 0.10 }) return true
+        if (hops.any { it.loopFailRate > LOOP_FAIL_MAX }) return true
         val rtt = hops.sumOf { it.estimatedRttMs }
         if (rtt > rttBudgetMs) return true
-        // Same AU hard-reject as InternetRelayProtocol.pickNode (spec §14b).
+        // AU hard-reject on ALL hops, not just the exit. Immutable vs user config.
         if (hops.any { isAu(it.peer.jurisdiction) || isAu(it.geographicRegion) }) return true
+        if (hops.any { !it.peer.isMixCapable }) return true
         return false
     }
 
-    private fun isAu(code: String?): Boolean = code.equals("AU", ignoreCase = true)
+    private fun isAu(code: String?): Boolean = code.equals(HARD_REJECT_JURISDICTION, ignoreCase = true)
 
     private fun score(hops: List<CandidateHop>, profile: RoutingProfile): Double {
         val links = hops.map { it.inboundBearer }
         val diversity = diversityScorer.score(links)
         val regions = hops.map { it.geographicRegion }.toSet().size
-        val latencyPenalty = hops.sumOf { it.estimatedRttMs }.toDouble() / 10_000.0
-        val loopPenalty = hops.sumOf { it.loopFailRate } * 4.0
+        val latencyPenalty = hops.sumOf { it.estimatedRttMs }.toDouble() / LATENCY_DIVISOR
+        val loopPenalty = hops.sumOf { it.loopFailRate } * LOOP_PENALTY_WEIGHT
         val compel = compellabilityScorer.penalty(links, profile.alpha)
         return diversity.uniqueBearers.toDouble() +
             diversity.transitions.toDouble() +
@@ -114,5 +282,21 @@ class PathSelector @Inject constructor(
             compel -
             latencyPenalty -
             loopPenalty
+    }
+
+    companion object {
+        const val RTT_BUDGET_MS = 120_000L
+        const val LOOP_FAIL_MAX = 0.10
+        const val MIN_ENUMERATION_ATTEMPTS = 64
+        const val ENUMERATION_FACTOR = 4
+        const val MIN_SURVIVORS_MAX_PRIVACY = 8
+        const val MIN_SURVIVORS_OTHER = 2
+        const val MIN_SURVIVORS_SINGLE_HOP = 1
+        const val QUARTILE_DIVISOR = 4
+        const val LATENCY_DIVISOR = 10_000.0
+        const val LOOP_PENALTY_WEIGHT = 4.0
+        const val PROPOSAL_BUFFER = 8
+        const val HARD_REJECT_JURISDICTION = "AU"
+        const val FAILURE_ROUTE_REJECTED = "route rejected or timed out — message queued"
     }
 }

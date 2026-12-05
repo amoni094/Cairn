@@ -16,6 +16,7 @@ import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.network.ReticulumBridge
 import com.privacymesh.core.relay.InternetRelayProtocol
+import com.privacymesh.core.routing.AdvancedRoutingConfig
 import com.privacymesh.core.routing.BearerDiversityScorer
 import com.privacymesh.core.routing.CompellabilityScorer
 import com.privacymesh.core.routing.PathSelector
@@ -48,7 +49,8 @@ object DesktopModule {
         single { InternetRelayProtocol(get()) }
         single { CompellabilityScorer() }
         single { BearerDiversityScorer() }
-        single { PathSelector(get(), get()) }
+        single { AdvancedRoutingConfig.DEFAULT }
+        single { PathSelector(get(), get(), get(), get()) }
         single { SphinxLayer() }
         single { LxmfSealedEnvelope() }
         single { get<AppDatabase>().conversationDao() }

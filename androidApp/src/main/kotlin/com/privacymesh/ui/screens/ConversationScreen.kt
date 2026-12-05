@@ -45,6 +45,7 @@ fun ConversationScreen(
     LaunchedEffect(conversationId) { vm.bind(conversationId) }
     val messages by vm.timeline.collectAsStateWithLifecycle()
     val error by vm.error.collectAsStateWithLifecycle()
+    val proposal by vm.pendingProposal.collectAsStateWithLifecycle()
     var draft by rememberSaveable { mutableStateOf("") }
     Scaffold(
         topBar = {
@@ -89,5 +90,12 @@ fun ConversationScreen(
                 }
             }
         }
+    }
+    proposal?.let { pending ->
+        RouteApprovalScreen(
+            proposal = pending,
+            onSendNow = { vm.resolveProposal(true) },
+            onQueue = { vm.resolveProposal(false) },
+        )
     }
 }

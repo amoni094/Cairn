@@ -14,6 +14,7 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.privacymesh.core.network.MeshDaemon
+import com.privacymesh.ui.screens.AdvancedConfigScreen
 import com.privacymesh.ui.screens.ConversationScreen
 import com.privacymesh.ui.screens.HomeScreen
 import com.privacymesh.ui.screens.MessagesScreen
@@ -47,6 +48,7 @@ private object Routes {
     const val MESSAGES = "messages"
     const val CONVERSATION = "conversation/{id}"
     const val SETTINGS = "settings"
+    const val ADVANCED = "advanced"
     const val PROFILES = "profiles"
     const val SOS = "sos"
 }
@@ -83,8 +85,12 @@ private fun PrivacyMeshNav() {
         composable(Routes.SETTINGS) {
             SettingsScreen(
                 onOpenProfiles = { nav.navigate(Routes.PROFILES) },
+                onOpenAdvanced = { nav.navigate(Routes.ADVANCED) },
                 onBack = { nav.popBackStack() },
             )
+        }
+        composable(Routes.ADVANCED) {
+            AdvancedConfigScreen(onBack = { nav.popBackStack() })
         }
         composable(Routes.PROFILES) {
             ProfileSelectionScreen(onBack = { nav.popBackStack() })

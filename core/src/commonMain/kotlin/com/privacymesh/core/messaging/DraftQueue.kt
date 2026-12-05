@@ -89,7 +89,12 @@ class DraftQueue @Inject constructor(
                         inviteLineage = idHex,
                     )
                 }
-                val path = pathSelector.select(profile, candidates)
+                val path = pathSelector.select(
+                    profile = profile,
+                    candidates = candidates,
+                    destinationMeshId = conversation.peerMeshId,
+                    messageId = id,
+                )
                 if (path is AppResult.Failure) {
                     messages.mark(id, MessageRepository.STATUS_QUEUED)
                     return
