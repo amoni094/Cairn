@@ -12,6 +12,7 @@ import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.privacymesh.R
+import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.InboundPacketHandler
@@ -21,7 +22,9 @@ import com.privacymesh.core.routing.PathSelector
 import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
+import com.privacymesh.core.util.wipe
 import com.privacymesh.tunnel.MeshTunnelEngine
+import com.privacymesh.tunnel.TunnelConfig
 import com.privacymesh.tunnel.TunWriter
 import dagger.hilt.android.AndroidEntryPoint
 import java.io.FileInputStream
@@ -51,6 +54,7 @@ class MeshVpnService : VpnService() {
     @Inject lateinit var sphinx: SphinxLayer
     @Inject lateinit var tracker: MixCapableTracker
     @Inject lateinit var inboundHandler: InboundPacketHandler
+    @Inject lateinit var keyManager: KeyManager
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val engine by lazy { MeshTunnelEngine(scope, preferences.cachedProfile) }
@@ -120,7 +124,13 @@ class MeshVpnService : VpnService() {
             .addAddress(TUN_ADDRESS, TUN_PREFIX_LEN)
             .addRoute(ROUTE_ALL, ROUTE_ALL_PREFIX)
             .addDnsServer(DNS_ADDRESS)
-            .setMtu(MTU)
+            .setMtu(
+                if (preferences.cachedProfile == RoutingProfile.MAX_PRIVACY) {
+                    TunnelConfig.MAX_PRIVACY_MTU
+                } else {
+                    MTU
+                },
+            )
             .setSession(SESSION_NAME)
             .setBlocking(false)
         runCatching { builder.addDisallowedApplication(packageName) }
@@ -202,20 +212,32 @@ class MeshVpnService : VpnService() {
             }
             else -> mapped
         }
-        // Chunk frame into SphinxLayer.PAYLOAD_LEN slices and send each as a separate packet
-        val slices = frame.toList().chunked(SphinxLayer.PAYLOAD_LEN).map { it.toByteArray() }
-        for (slice in slices) {
-            when (val pkt = sphinx.wrap(hops, slice)) {
-                is AppResult.Success -> {
-                    val wire = sphinx.encode(pkt.value)
-                    bearers.sendOnAll(hops.first().destinationHash, wire)
-                }
-                is AppResult.Failure -> {
-                    SecureLog.w(TAG, "MAX_PRIVACY: sphinx.wrap failed; dropping slice: ${pkt.message}")
-                    // Drop remaining slices too — partial delivery is useless
-                    return
+        val ourMeshId = keyManager.meshId().getOrNull() ?: run {
+            SecureLog.w(TAG, "MAX_PRIVACY: meshId unavailable; dropping frame")
+            return
+        }
+        try {
+            val firstHopDest = hops.first().destinationHash
+            val routedHops = hops.mapIndexed { i, hop ->
+                val dest = if (i < hops.size - 1) hops[i + 1].destinationHash else ourMeshId
+                hop.copy(destinationHash = dest.copyOf(SphinxLayer.DEST_LEN))
+            }
+            // MTU guarantees the frame fits in one Sphinx payload
+            val slices = listOf(frame)
+            for (slice in slices) {
+                when (val pkt = sphinx.wrap(routedHops, slice)) {
+                    is AppResult.Success -> {
+                        val wire = sphinx.encode(pkt.value)
+                        bearers.sendOnAll(firstHopDest, wire)
+                    }
+                    is AppResult.Failure -> {
+                        SecureLog.w(TAG, "MAX_PRIVACY: sphinx.wrap failed; dropping slice: ${pkt.message}")
+                        return
+                    }
                 }
             }
+        } finally {
+            ourMeshId.wipe()
         }
     }
 
