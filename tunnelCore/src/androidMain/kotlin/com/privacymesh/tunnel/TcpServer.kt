@@ -7,6 +7,7 @@ import java.nio.ByteBuffer
 import java.nio.channels.ClosedChannelException
 import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.isActive
@@ -21,6 +22,7 @@ actual class TcpServer actual constructor(
     actual val port: Int,
 ) {
     private var channel: ServerSocketChannel? = null
+    private val clientCount = AtomicInteger(0)
 
     actual fun bind() {
         bindChannel()
@@ -54,12 +56,19 @@ actual class TcpServer actual constructor(
                 if (!ch.isOpen) break else continue
             }
             if (client == null) continue
+            if (clientCount.get() >= MAX_CLIENTS) {
+                runCatching { client.close() }
+                continue
+            }
             client.configureBlocking(true)
+            runCatching { client.socket().soTimeout = TCP_READ_TIMEOUT_MS }
+            clientCount.incrementAndGet()
             scope.launch {
                 val wrapped = NioByteChannel(client)
                 try {
                     onAccept(wrapped)
                 } finally {
+                    clientCount.decrementAndGet()
                     wrapped.close()
                 }
             }
@@ -106,3 +115,5 @@ internal actual fun resolveHostIpv4(host: String): ByteArray? {
 }
 
 private const val IPV4_ADDR_LEN: Int = 4
+private const val MAX_CLIENTS = 64
+private const val TCP_READ_TIMEOUT_MS = 30_000

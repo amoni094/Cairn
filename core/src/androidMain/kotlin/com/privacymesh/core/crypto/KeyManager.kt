@@ -208,7 +208,11 @@ actual class KeyManager actual constructor(
             when (val w = wrap(fresh, file)) {
                 is AppResult.Failure -> w
                 is AppResult.Success -> {
-                    rotationListeners.forEach { it() }
+                    rotationListeners.forEach {
+                        runCatching { it() }.onFailure { e ->
+                            SecureLog.e(TAG, "rotationListener threw", e)
+                        }
+                    }
                     SecureLog.i(TAG) { "identity rotated" }
                     AppResult.Success(Unit)
                 }

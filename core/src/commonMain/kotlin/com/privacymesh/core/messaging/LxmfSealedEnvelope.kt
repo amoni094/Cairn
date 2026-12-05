@@ -65,6 +65,9 @@ class LxmfSealedEnvelope @Inject constructor() {
         recipientPrivate: ByteArray,
         envelope: Envelope,
     ): AppResult<ByteArray> {
+        if (envelope.nonce.size != NONCE_LEN) {
+            return AppResult.Failure("Sealed envelope nonce must be $NONCE_LEN bytes")
+        }
         val ss = Curve25519.sharedSecret(recipientPrivate, senderPublic)
             ?: return AppResult.Failure("X25519 rejected sender public key")
         return try {

@@ -239,7 +239,11 @@ actual class KeyManager actual constructor(
                 password.fill('\u0000')
             }
             SecureLog.i(TAG) { "identity rotated" }
-            rotationListeners.forEach { it() }
+            rotationListeners.forEach {
+                runCatching { it() }.onFailure { e ->
+                    SecureLog.e(TAG, "rotationListener threw", e)
+                }
+            }
             AppResult.Success(Unit)
         } catch (t: Throwable) {
             AppResult.Failure("rotate failed", t)

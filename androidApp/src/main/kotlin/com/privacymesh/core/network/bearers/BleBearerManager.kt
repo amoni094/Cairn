@@ -32,6 +32,7 @@ class BleBearerManager @Inject constructor(
     private val _isUp = MutableStateFlow(false)
     override val isUp: StateFlow<Boolean> = _isUp.asStateFlow()
 
+    @Volatile
     var onPacket: ((ByteArray) -> Unit)? = null
 
     @Volatile

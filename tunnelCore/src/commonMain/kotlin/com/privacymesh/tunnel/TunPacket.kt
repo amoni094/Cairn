@@ -50,6 +50,7 @@ data class TunPacket(
         const val TRANSPORT_PORT_BYTES: Int = 4
 
         private const val OFFSET_VERSION_IHL: Int = 0
+        private const val OFFSET_FLAGS_FRAGMENT: Int = 6
         private const val OFFSET_PROTOCOL: Int = 9
         private const val OFFSET_SRC_IP: Int = 12
         private const val OFFSET_DST_IP: Int = 16
@@ -75,6 +76,13 @@ data class TunPacket(
             if (ihl < IPV4_MIN_IHL) return null
             val headerLen = ihl * 4
             if (raw.size < headerLen) return null
+            val flagsAndOffset =
+                ((raw[OFFSET_FLAGS_FRAGMENT].toInt() and BYTE_MASK) shl 8) or
+                    (raw[OFFSET_FLAGS_FRAGMENT + 1].toInt() and BYTE_MASK)
+            val moreFragments = (flagsAndOffset shr 13) and 0x1 != 0
+            val fragmentOffset = flagsAndOffset and 0x1FFF
+            // Drop fragments; MTU 202 means no fragmentation should occur.
+            if (moreFragments || fragmentOffset != 0) return null
             val protoNum = raw[OFFSET_PROTOCOL].toInt() and BYTE_MASK
             val protocol = when (protoNum) {
                 PROTO_TCP -> IpProtocol.TCP

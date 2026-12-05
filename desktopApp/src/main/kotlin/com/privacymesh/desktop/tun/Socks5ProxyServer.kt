@@ -6,6 +6,7 @@ import java.nio.channels.ClosedChannelException
 import java.nio.channels.ServerSocketChannel
 import java.nio.channels.SocketChannel
 import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicInteger
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -29,6 +30,7 @@ class Socks5ProxyServer(
     val port: Int = 1080,
 ) {
     private val running = AtomicBoolean(false)
+    private val clientCount = AtomicInteger(0)
     private var server: ServerSocketChannel? = null
     private var acceptJob: Job? = null
 
@@ -60,7 +62,18 @@ class Socks5ProxyServer(
                     delay(ACCEPT_POLL_MS)
                     continue
                 }
-                launch(Dispatchers.IO) { handleClient(client, onConnect) }
+                if (clientCount.get() >= MAX_CLIENTS) {
+                    runCatching { client.close() }
+                    continue
+                }
+                clientCount.incrementAndGet()
+                launch(Dispatchers.IO) {
+                    try {
+                        handleClient(client, onConnect)
+                    } finally {
+                        clientCount.decrementAndGet()
+                    }
+                }
             }
         }
     }
@@ -83,6 +96,7 @@ class Socks5ProxyServer(
     ) {
         try {
             client.configureBlocking(true)
+            runCatching { client.socket().soTimeout = READ_TIMEOUT_MS }
             negotiateAuth(client) ?: return
             val target = readConnect(client) ?: return
             writeFully(client, successReply())
@@ -208,6 +222,8 @@ class Socks5ProxyServer(
         const val REP_CMD_NOT_SUPPORTED = 0x07
         /** Address type not supported. */
         const val REP_ATYP_NOT_SUPPORTED = 0x08
+        const val MAX_CLIENTS = 64
+        private const val READ_TIMEOUT_MS = 30_000
         private const val ACCEPT_POLL_MS = 20L
     }
 }

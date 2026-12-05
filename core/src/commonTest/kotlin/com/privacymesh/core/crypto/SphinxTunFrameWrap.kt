@@ -1,8 +1,10 @@
 package com.privacymesh.core.crypto
 
 import com.privacymesh.core.util.AppResult
+import kotlinx.coroutines.test.runTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertTrue
 
@@ -40,5 +42,37 @@ class SphinxTunFrameWrap {
                 "peel hop 0 failed: $peeled",
             )
         }
+    }
+
+    @Test
+    fun `same hop wrap uses independent ephemerals`() {
+        val layer = SphinxLayer()
+        val privs = List(SphinxLayer.HOPS) { Curve25519.generatePrivate() }
+        val hops = privs.mapIndexed { index, priv ->
+            SphinxLayer.MixHop(
+                publicKey = Curve25519.publicFromPrivate(priv),
+                destinationHash = ByteArray(SphinxLayer.DEST_LEN) { (index + 1).toByte() },
+                delayBucket = 0,
+            )
+        }
+        val payload = ByteArray(32) { it.toByte() }
+        val first = layer.wrap(hops, payload)
+        val second = layer.wrap(hops, payload)
+        assertTrue(first is AppResult.Success, "first wrap failed: $first")
+        assertTrue(second is AppResult.Success, "second wrap failed: $second")
+        val alpha = (first as AppResult.Success).value.alpha
+        val alpha2 = (second as AppResult.Success).value.alpha
+        assertFalse(alpha.contentEquals(alpha2), "wrap reused ephemeral alpha")
+    }
+
+    @Test
+    fun `checkAndRemember rejects same tag across epochs`() = runTest {
+        val cache = ReplayCache(FakeReplayTagDao())
+        val tag = ByteArray(32) { 9 }
+        cache.warmup()
+        val first = cache.checkAndRemember(tag, epoch = 1)
+        val second = cache.checkAndRemember(tag, epoch = 2)
+        assertFalse(first)
+        assertTrue(second)
     }
 }

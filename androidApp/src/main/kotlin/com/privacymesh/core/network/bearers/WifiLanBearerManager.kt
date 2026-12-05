@@ -38,7 +38,7 @@ class WifiLanBearerManager @Inject constructor(
             return
         }
         nsdManager = nsd
-        val gen = stopGen
+        val localGen = stopGen
 
         val suffix = ByteArray(2).also { SecureRandom().nextBytes(it) }
             .joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
@@ -50,21 +50,24 @@ class WifiLanBearerManager @Inject constructor(
 
         val reg = object : NsdManager.RegistrationListener {
             override fun onServiceRegistered(serviceInfo: NsdServiceInfo) {
-                if (gen != stopGen) return
+                if (localGen != stopGen) return
                 _isUp.value = true
                 SecureLog.d(TAG) { "NSD service registered" }
             }
 
             override fun onRegistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                if (localGen != stopGen) return
                 _isUp.value = false
                 SecureLog.w(TAG, "NSD registration failed")
             }
 
             override fun onServiceUnregistered(serviceInfo: NsdServiceInfo) {
+                if (localGen != stopGen) return
                 _isUp.value = false
             }
 
             override fun onUnregistrationFailed(serviceInfo: NsdServiceInfo, errorCode: Int) {
+                if (localGen != stopGen) return
                 SecureLog.w(TAG, "NSD unregistration failed")
             }
         }
@@ -77,26 +80,32 @@ class WifiLanBearerManager @Inject constructor(
 
         val disc = object : NsdManager.DiscoveryListener {
             override fun onDiscoveryStarted(serviceType: String) {
+                if (localGen != stopGen) return
                 SecureLog.d(TAG) { "NSD discovery started" }
             }
 
             override fun onServiceFound(serviceInfo: NsdServiceInfo) {
+                if (localGen != stopGen) return
                 SecureLog.d(TAG) { "discovered NSD service type=${serviceInfo.serviceType}" }
             }
 
             override fun onServiceLost(serviceInfo: NsdServiceInfo) {
+                if (localGen != stopGen) return
                 SecureLog.d(TAG) { "NSD service lost" }
             }
 
             override fun onDiscoveryStopped(serviceType: String) {
+                if (localGen != stopGen) return
                 SecureLog.d(TAG) { "NSD discovery stopped" }
             }
 
             override fun onStartDiscoveryFailed(serviceType: String, errorCode: Int) {
+                if (localGen != stopGen) return
                 SecureLog.w(TAG, "NSD startDiscovery failed")
             }
 
             override fun onStopDiscoveryFailed(serviceType: String, errorCode: Int) {
+                if (localGen != stopGen) return
                 SecureLog.w(TAG, "NSD stopDiscovery failed")
             }
         }

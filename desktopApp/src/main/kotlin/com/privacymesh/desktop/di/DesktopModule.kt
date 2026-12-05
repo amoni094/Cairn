@@ -16,7 +16,6 @@ import com.privacymesh.core.network.MeshLocalDelivery
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.network.ReticulumBridge
-import com.privacymesh.core.relay.InternetRelayProtocol
 import com.privacymesh.core.routing.AdvancedRoutingConfig
 import com.privacymesh.core.routing.BearerDiversityScorer
 import com.privacymesh.core.routing.CompellabilityScorer
@@ -53,7 +52,6 @@ object DesktopModule {
         single<MeshPreferences> { FileMeshPreferences(configDir()) }
         single { openEncryptedDatabase(get(), configDir().absolutePath) }
         single { MixCapableTracker() }
-        single { InternetRelayProtocol(get()) }
         single { CompellabilityScorer() }
         single { BearerDiversityScorer() }
         single { AdvancedRoutingConfig.DEFAULT }
