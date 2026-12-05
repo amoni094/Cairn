@@ -22,14 +22,14 @@ expect class KeyManager(nacl: NaclBridge, filesDirPath: String) {
     suspend fun identityPublicKey(): AppResult<ByteArray>
 
     /**
-     * 32-byte X25519 private scalar: HKDF-SHA256(seed, info="x25519-dh-v1", 32)
-     * with RFC 7748 clamping. Wipe the returned array after DH completes.
+     * 32-byte X25519 private scalar: SHA-512(seed)[0:32] RFC 7748 clamped
+     * (Ed25519→X25519 secret conversion). Wipe after DH completes.
      */
     suspend fun identityX25519Private(): AppResult<ByteArray>
 
     /**
      * 32-byte X25519 public key matching [identityX25519Private].
-     * Announced so peers can seal LXMF envelopes to this node.
+     * Equals the birational map of [identityPublicKey].
      */
     suspend fun identityX25519Public(): AppResult<ByteArray>
 

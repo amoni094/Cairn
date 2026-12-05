@@ -18,7 +18,10 @@ import java.security.SecureRandom
  * [INNER_LEN] ciphertext || [PAYLOAD_TAG_LEN] HMAC. No v1 interop.
  */
 @Singleton
-class SphinxLayer @Inject constructor() {
+class SphinxLayer @Inject constructor(
+    private val nacl: NaclBridge,
+) {
+    constructor() : this(NaclBridge())
 
     /** One mix hop: X25519 public key, 16-byte destination hash, delay bucket. */
     data class MixHop(
@@ -48,6 +51,8 @@ class SphinxLayer @Inject constructor() {
         val delayBucket: Int,
         val packet: SphinxPacket,
         val replayTag: ByteArray,
+        /** Remaining Sphinx hops including this one; 1 means this node is the exit mix. */
+        val hopsFromExit: Int,
     )
 
     /** Build a 3-hop Sphinx packet around [innerPayload]. */
@@ -179,7 +184,7 @@ class SphinxLayer @Inject constructor() {
         if (Curve25519.isLowOrder(packet.alpha)) {
             return AppResult.Failure("Rejected low-order alpha")
         }
-        val ss = Curve25519.sharedSecret(nodePrivate, packet.alpha)
+        val ss = peelDh(nodePrivate, packet.alpha)
             ?: return AppResult.Failure("Rejected identity/low-order shared secret")
         var keys = HopKeys.empty()
         try {
@@ -251,6 +256,7 @@ class SphinxLayer @Inject constructor() {
                     delayBucket = delay,
                     packet = SphinxPacket(nextAlpha, nextBeta, nextGamma, nextPayload),
                     replayTag = replayTag,
+                    hopsFromExit = hopsFromExit,
                 ),
             )
         } finally {
@@ -270,7 +276,7 @@ class SphinxLayer @Inject constructor() {
      */
     fun replayTag(nodePrivate: ByteArray, alpha: ByteArray): ByteArray? {
         if (Curve25519.isLowOrder(alpha)) return null
-        val ss = Curve25519.sharedSecret(nodePrivate, alpha) ?: return null
+        val ss = peelDh(nodePrivate, alpha) ?: return null
         return try {
             HkdfSha256.derive(ss, LABEL_REPLAY, KEY_LEN)
         } finally {
@@ -297,6 +303,12 @@ class SphinxLayer @Inject constructor() {
             gamma = raw.copyOfRange(GAMMA_WIRE_OFFSET, PAYLOAD_OFFSET),
             payload = raw.copyOfRange(PAYLOAD_OFFSET, WIRE_LEN),
         )
+    }
+
+    /** Mix-node peel DH: libsodium when loaded, variable-time software otherwise. */
+    private fun peelDh(nodePrivate: ByteArray, alpha: ByteArray): ByteArray? {
+        return if (nacl.isAvailable) nacl.curve25519DH(nodePrivate, alpha)
+        else Curve25519.sharedSecret(nodePrivate, alpha)
     }
 
     private fun padPayload(inner: ByteArray): AppResult<ByteArray> {

@@ -39,12 +39,18 @@ class NaclBridge @Inject constructor() {
         ): Int
         fun crypto_scalarmult_curve25519(q: ByteArray, n: ByteArray, p: ByteArray): Int
         fun crypto_scalarmult_curve25519_base(q: ByteArray, n: ByteArray): Int
+        fun crypto_sign_ed25519_pk_to_curve25519(x25519Pk: ByteArray, ed25519Pk: ByteArray): Int
+        fun crypto_sign_ed25519_sk_to_curve25519(x25519Sk: ByteArray, ed25519Sk: ByteArray): Int
         fun sodium_memzero(pnt: Pointer, len: Int)
     }
 
+    /** True when libsodium is loaded (constant-time X25519 / Ed25519). */
+    val isAvailable: Boolean
+        get() = native != null
+
     /** True when libsodium can check Ed25519 announce signatures. */
     val canVerifyAnnounces: Boolean
-        get() = native != null
+        get() = isAvailable
 
     @Volatile
     private var native: Sodium? = null
@@ -86,6 +92,12 @@ class NaclBridge @Inject constructor() {
         }
     }
 
+    /**
+     * Constant-time X25519 DH via libsodium `crypto_scalarmult` when loaded.
+     * Alias of [x25519]; null on identity/low-order or missing library (then software).
+     */
+    fun curve25519DH(priv: ByteArray, peer: ByteArray): ByteArray? = x25519(priv, peer)
+
     /** X25519 DH; software fallback if libsodium is missing. Null on identity/low-order. */
     fun x25519(priv: ByteArray, peer: ByteArray): ByteArray? {
         val n = native
@@ -119,6 +131,23 @@ class NaclBridge @Inject constructor() {
 
     fun x25519Public(privateKey: ByteArray): AppResult<ByteArray> =
         AppResult.Success(x25519Base(privateKey))
+
+    /**
+     * Birational map of a 32-byte Ed25519 public key to a 32-byte X25519
+     * public key. Native libsodium when loaded; software fallback otherwise.
+     */
+    fun ed25519PkToX25519(ed25519Pk: ByteArray): ByteArray? {
+        if (ed25519Pk.size != 32) return null
+        val n = native
+        if (n != null) {
+            val out = ByteArray(32)
+            val rc = runCatching { n.crypto_sign_ed25519_pk_to_curve25519(out, ed25519Pk) }
+            if (rc.isSuccess) {
+                return if (rc.getOrNull() == 0 && !Curve25519.isLowOrder(out)) out else null
+            }
+        }
+        return Curve25519.ed25519PublicToX25519(ed25519Pk)
+    }
 
     fun ed25519Public(seed: ByteArray): AppResult<ByteArray> {
         return try {

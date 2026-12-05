@@ -86,7 +86,7 @@ class AnnounceHandler @Inject constructor(
         )
         conversationDao.byPeer(parsed.meshId)?.let { existing ->
             val signPk = parsed.signPublicKey ?: return@let
-            val identityX = IdentityDerivation.identityX25519FromSignPk(signPk)
+            val identityX = nacl.ed25519PkToX25519(signPk) ?: return@let
             val existingKey = existing.peerX25519PublicKey
             if (existingKey == null) {
                 conversationDao.update(existing.copy(peerX25519PublicKey = identityX))

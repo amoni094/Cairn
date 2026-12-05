@@ -5,8 +5,11 @@ import java.security.SecureRandom
 
 /**
  * X25519 (RFC 7748) plus low-order / identity rejection on the u-coordinate.
- * Software implementation for Phase 1; [NaclBridge] replaces this when
- * libsodium is linked.
+ *
+ * NOT CONSTANT-TIME. BigInteger arithmetic and a boolean-branch [cswap] leak
+ * the mix scalar via timing. Do not use this on a production Sphinx peel path.
+ * Production MUST use [NaclBridge.curve25519DH] / libsodium `crypto_scalarmult`.
+ * This object is a JVM/desktop test fallback only.
  */
 internal object Curve25519 {
     private val P: BigInteger = BigInteger.valueOf(2).pow(255).subtract(BigInteger.valueOf(19))
@@ -128,6 +131,29 @@ internal object Curve25519 {
         val bc = b.copyOf(); clamp(bc)
         val bi = leToInt(bc); bc.fill(0)
         return intToLe(ai.multiply(bi).mod(GROUP_ORDER))
+    }
+
+    /**
+     * Birational Ed25519 public key → X25519 u-coordinate
+     * (libsodium `crypto_sign_ed25519_pk_to_curve25519` / RFC 7748).
+     * Returns null if [edPk] is not 32 bytes, y=1 (division by zero), or the
+     * resulting u-coordinate is low-order.
+     */
+    fun ed25519PublicToX25519(edPk: ByteArray): ByteArray? {
+        if (edPk.size != 32) return null
+        val yBytes = edPk.copyOf()
+        try {
+            yBytes[31] = (yBytes[31].toInt() and 0x7F).toByte()
+            val y = leToInt(yBytes).mod(P)
+            val denom = BigInteger.ONE.subtract(y).mod(P)
+            if (denom == BigInteger.ZERO) return null
+            val u = BigInteger.ONE.add(y).multiply(denom.modInverse(P)).mod(P)
+            val out = encodeU(u)
+            if (isLowOrder(out)) return null
+            return out
+        } finally {
+            yBytes.fill(0)
+        }
     }
 
     /** Blind alpha: encode(u * blind_scalar). */

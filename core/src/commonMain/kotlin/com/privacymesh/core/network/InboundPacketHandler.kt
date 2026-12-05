@@ -27,6 +27,10 @@ fun interface MeshLocalDelivery {
  *
  * Order: replay tag from DH only → [ReplayCache.seen] → [SphinxLayer.processHop]
  * → [ReplayCache.checkAndRemember] on success (losers of the race drop) → forward.
+ *
+ * After peel: dest == self delivers inner locally. hopsFromExit <= 1 is the
+ * exit mix and forwards the inner plaintext (TUN/LXMF), never a re-encoded
+ * Sphinx packet. Relays (hopsFromExit > 1) forward the remaining onion.
  */
 @Singleton
 class InboundPacketHandler(
@@ -75,14 +79,16 @@ class InboundPacketHandler(
                         val us = keys.meshId().getOrNull()
                         try {
                             val dest = peeled.value.nextDestination
+                            val inner = peeled.value.packet.payload
                             if (us != null && dest.constantTimeEquals(us)) {
-                                val inner = peeled.value.packet.payload
                                 if (inner.size >= TUNNEL_FRAME_MAGIC_LEN &&
                                     inner[0] == TUNNEL_FRAME_MAGIC_0 &&
                                     inner[1] == TUNNEL_FRAME_MAGIC_1
                                 ) {
                                     engine?.ingestFromMesh(inner)
                                 }
+                            } else if (peeled.value.hopsFromExit <= 1) {
+                                reticulum.send(dest, inner)
                             } else {
                                 reticulum.send(dest, sphinx.encode(peeled.value.packet))
                             }

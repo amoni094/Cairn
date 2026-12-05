@@ -12,22 +12,26 @@ internal object IdentityDerivation {
     const val SEED_BYTES = 32
     const val PASSPHRASE_BYTES = 32
     const val MESH_ID_BYTES = 16
-    const val INFO_X25519 = "x25519-dh-v1"
-    const val INFO_IDENTITY_X25519 = "identity-x25519-v1"
 
     /**
-     * Stable 32-byte LXMF sealing pin derived from the long-term Ed25519
-     * public key. Not the rotating mix-epoch X25519 key.
+     * Stable 32-byte LXMF sealing pin: birational Ed25519→X25519 map of
+     * [signPk]. Matches [x25519Private] / [x25519Public] for the same seed.
+     * Null if the point is unusable (wrong length, y=1, low-order).
      */
-    fun identityX25519FromSignPk(signPk: ByteArray): ByteArray =
-        HkdfSha256.derive(ikm = signPk, info = INFO_IDENTITY_X25519, length = SEED_BYTES)
+    fun identityX25519FromSignPk(signPk: ByteArray): ByteArray? =
+        Curve25519.ed25519PublicToX25519(signPk)
 
-    /** HKDF-SHA256(seed, info=[INFO_X25519]) then RFC 7748 clamp. Caller wipes the result. */
+    /**
+     * Ed25519-seed → X25519 scalar: SHA-512(seed)[0:32] then RFC 7748 clamp
+     * (libsodium `crypto_sign_ed25519_sk_to_curve25519`). Caller wipes the result.
+     */
     fun x25519Private(seed: ByteArray, nacl: NaclBridge): AppResult<ByteArray> {
         if (seed.size != SEED_BYTES) {
             return AppResult.Failure("identity seed is not 32 bytes")
         }
-        val raw = HkdfSha256.derive(ikm = seed, info = INFO_X25519, length = SEED_BYTES)
+        val hashed = MessageDigest.getInstance("SHA-512").digest(seed)
+        val raw = hashed.copyOf(SEED_BYTES)
+        hashed.wipe()
         nacl.clampX25519(raw)
         return AppResult.Success(raw)
     }
