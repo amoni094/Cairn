@@ -42,7 +42,6 @@ class AndroidMeshPreferences @Inject constructor(
     override suspend fun profile(): RoutingProfile = profileFlow.first()
 
     override suspend fun setProfile(profile: RoutingProfile) {
-        if (profile == RoutingProfile.SOS) return
         context.meshStore.edit { it[KEY_PROFILE] = profile.name }
         cachedProfile = profile
     }

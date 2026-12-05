@@ -2,9 +2,6 @@ package com.privacymesh.di
 
 import android.app.ActivityManager
 import android.content.Context
-import android.content.Intent
-import android.net.Uri
-import android.os.BatteryManager
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.NaclBridge
 import com.privacymesh.core.network.BearerManager
@@ -15,10 +12,6 @@ import com.privacymesh.core.network.bearers.BleBearerManager
 import com.privacymesh.core.network.bearers.TorBearerManager
 import com.privacymesh.core.network.bearers.WifiDirectBearerManager
 import com.privacymesh.core.network.bearers.WifiLanBearerManager
-import com.privacymesh.core.sos.BatteryReader
-import com.privacymesh.core.sos.EmergencyDialer
-import com.privacymesh.core.sos.SosManager
-import com.privacymesh.core.sos.SosTransmitter
 import dagger.Module
 import dagger.Provides
 import dagger.hilt.InstallIn
@@ -63,37 +56,4 @@ object AppModule {
         wifiLan: WifiLanBearerManager,
         tor: TorBearerManager,
     ): BearerManager = BearerManager(listOf(ble, wifiDirect, wifiLan, tor))
-
-    @Provides
-    @Singleton
-    fun batteryReader(@ApplicationContext context: Context): BatteryReader = BatteryReader {
-        val bm = context.getSystemService(BatteryManager::class.java)
-        bm?.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) ?: 0
-    }
-
-    @Provides
-    @Singleton
-    fun emergencyDialer(@ApplicationContext context: Context): EmergencyDialer = EmergencyDialer {
-        val intent = Intent(Intent.ACTION_DIAL, Uri.parse("tel:000")).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
-        context.startActivity(intent)
-        true
-    }
-
-    @Provides
-    @Singleton
-    fun sosTransmitter(
-        reticulum: ReticulumBridge,
-        bearers: BearerManager,
-        dialer: EmergencyDialer,
-    ): SosTransmitter = SosTransmitter(reticulum, bearers, dialer)
-
-    @Provides
-    @Singleton
-    fun sosManager(
-        keyManager: KeyManager,
-        transmitter: SosTransmitter,
-        battery: BatteryReader,
-    ): SosManager = SosManager(keyManager, transmitter, battery)
 }

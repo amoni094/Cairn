@@ -10,7 +10,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.unit.dp
 import com.privacymesh.core.routing.RoutingProfile
-import com.privacymesh.ui.theme.MeshDanger
 import com.privacymesh.ui.theme.MeshOk
 import com.privacymesh.ui.theme.MeshPrimary
 import com.privacymesh.ui.theme.MeshWarn
@@ -22,7 +21,6 @@ fun ProfileBadge(profile: RoutingProfile, modifier: Modifier = Modifier) {
         RoutingProfile.MAX_PRIVACY -> MeshPrimary
         RoutingProfile.BALANCED -> MeshOk
         RoutingProfile.INTERNET_DOWN_RELAY -> MeshWarn
-        RoutingProfile.SOS -> MeshDanger
     }
     Text(
         text = profile.displayName.uppercase(),

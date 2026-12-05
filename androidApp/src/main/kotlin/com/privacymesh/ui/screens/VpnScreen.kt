@@ -13,7 +13,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.ArrowBack
 import androidx.compose.material.icons.outlined.Settings
-import androidx.compose.material.icons.outlined.Warning
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -51,7 +50,6 @@ private val ColorError = Color(0xFFF44336)
 fun VpnScreen(
     onBack: (() -> Unit)?,
     onOpenSettings: (() -> Unit)? = null,
-    onOpenSos: (() -> Unit)? = null,
     vpnViewModel: VpnViewModel = hiltViewModel(),
 ) {
     val vpnState by vpnViewModel.vpnState.collectAsStateWithLifecycle()
@@ -71,11 +69,6 @@ fun VpnScreen(
                     }
                 },
                 actions = {
-                    if (onOpenSos != null) {
-                        IconButton(onClick = onOpenSos) {
-                            Icon(Icons.Outlined.Warning, contentDescription = stringResource(R.string.sos_title))
-                        }
-                    }
                     if (onOpenSettings != null) {
                         IconButton(onClick = onOpenSettings) {
                             Icon(Icons.Outlined.Settings, contentDescription = stringResource(R.string.settings_title))

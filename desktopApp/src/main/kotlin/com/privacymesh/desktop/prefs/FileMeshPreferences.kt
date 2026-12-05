@@ -38,7 +38,6 @@ class FileMeshPreferences(
     override suspend fun profile(): RoutingProfile = readProfile(propsFlow.value)
 
     override suspend fun setProfile(profile: RoutingProfile) {
-        if (profile == RoutingProfile.SOS) return
         mutex.withLock {
             val props = load()
             props.setProperty(KEY_PROFILE, profile.name)

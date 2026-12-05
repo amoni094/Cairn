@@ -1,7 +1,8 @@
 package com.privacymesh.core.routing
 
 /**
- * Global send/cover profile. SOS is a one-shot action, not a silent default.
+ * Global send/cover profile. Controls path selection, Sphinx wrapping,
+ * cover traffic, and bearer preference.
  *
  * In-flight Sphinx packets keep the profile they were built under.
  */
@@ -9,16 +10,14 @@ enum class RoutingProfile {
     MAX_PRIVACY,
     BALANCED,
     INTERNET_DOWN_RELAY,
-    SOS,
     ;
 
-    /** Compellability weight in path scoring. Unused for SOS. */
+    /** Compellability weight in path scoring. */
     val alpha: Double
         get() = when (this) {
             MAX_PRIVACY -> 0.6
             BALANCED -> 0.1
             INTERNET_DOWN_RELAY -> 0.2
-            SOS -> 0.0
         }
 
     /** Mix hops. Null means mix layer is off. */
@@ -27,7 +26,6 @@ enum class RoutingProfile {
             MAX_PRIVACY -> 3
             BALANCED -> null
             INTERNET_DOWN_RELAY -> null
-            SOS -> null
         }
 
     val loopixMu: Double
@@ -50,7 +48,6 @@ enum class RoutingProfile {
             MAX_PRIVACY -> "Max Privacy"
             BALANCED -> "Balanced"
             INTERNET_DOWN_RELAY -> "Internet-down relay"
-            SOS -> "SOS"
         }
 
     val securitySummary: String
@@ -68,8 +65,5 @@ enum class RoutingProfile {
                 "Protects against local WAN outage or censorship. The INTERNET_CAPABLE " +
                     "relay sees your mesh ID and destination host:port. No Tor, no mix, " +
                     "no cover. Reachability tool, not an anonymity tool."
-            SOS ->
-                "Abandons all anonymity. Contacts Triple Zero (000) and nearby radios. " +
-                    "False activation is a criminal offence."
         }
 }

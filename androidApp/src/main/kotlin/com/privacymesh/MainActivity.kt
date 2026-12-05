@@ -21,7 +21,7 @@ import com.privacymesh.ui.screens.AdvancedConfigScreen
 import com.privacymesh.ui.screens.ProfileSelectionScreen
 import com.privacymesh.ui.screens.RouteApprovalScreen
 import com.privacymesh.ui.screens.SettingsScreen
-import com.privacymesh.ui.screens.SOSScreen
+
 import com.privacymesh.ui.screens.VpnScreen
 import com.privacymesh.ui.theme.PrivacyMeshTheme
 import dagger.hilt.android.AndroidEntryPoint
@@ -53,7 +53,6 @@ private object Routes {
     const val SETTINGS = "settings"
     const val ADVANCED = "advanced"
     const val PROFILES = "profiles"
-    const val SOS = "sos"
 }
 
 @Composable
@@ -68,7 +67,6 @@ private fun PrivacyMeshRoot() {
             VpnScreen(
                 onBack = null,
                 onOpenSettings = { nav.navigate(Routes.SETTINGS) },
-                onOpenSos = { nav.navigate(Routes.SOS) },
             )
         }
         composable(Routes.SETTINGS) {
@@ -83,9 +81,6 @@ private fun PrivacyMeshRoot() {
         }
         composable(Routes.PROFILES) {
             ProfileSelectionScreen(onBack = { nav.popBackStack() })
-        }
-        composable(Routes.SOS) {
-            SOSScreen(onBack = { nav.popBackStack() })
         }
     }
 

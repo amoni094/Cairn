@@ -42,7 +42,6 @@ fun ProfileSelectionScreen(
         RoutingProfile.MAX_PRIVACY to stringResource(R.string.profile_max_privacy_summary),
         RoutingProfile.BALANCED to stringResource(R.string.profile_balanced_summary),
         RoutingProfile.INTERNET_DOWN_RELAY to stringResource(R.string.profile_internet_down_summary),
-        RoutingProfile.SOS to stringResource(R.string.profile_sos_summary),
     )
     Scaffold(
         topBar = {
@@ -63,15 +62,11 @@ fun ProfileSelectionScreen(
                 .verticalScroll(rememberScrollState()),
         ) {
             cards.forEach { (profile, summary) ->
-                val selectable = profile != RoutingProfile.SOS
                 Card(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(12.dp)
-                        .then(
-                            if (selectable) Modifier.clickable { vm.setProfile(profile); onBack() }
-                            else Modifier,
-                        ),
+                        .clickable { vm.setProfile(profile); onBack() },
                     colors = CardDefaults.cardColors(
                         containerColor = if (profile == current) {
                             MaterialTheme.colorScheme.primary.copy(alpha = 0.15f)

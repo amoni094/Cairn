@@ -80,7 +80,6 @@ class DraftQueue @Inject constructor(
     private suspend fun trySend(id: Long, profile: RoutingProfile, wire: ByteArray, destinationMeshId: ByteArray) {
         when (profile) {
             RoutingProfile.MAX_PRIVACY -> sendMaxPrivacy(id, wire, destinationMeshId)
-            RoutingProfile.SOS -> messages.mark(id, MessageRepository.STATUS_FAILED)
             else -> {
                 // BALANCED / INTERNET_DOWN_RELAY: best-effort direct send to actual destination.
                 // Marks QUEUED (not SENT) so retry loop can re-attempt if librns is unavailable.

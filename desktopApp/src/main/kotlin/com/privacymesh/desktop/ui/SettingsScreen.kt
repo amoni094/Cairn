@@ -32,7 +32,7 @@ fun SettingsScreen(onBack: () -> Unit, onOpenAdvanced: () -> Unit) {
         TopAppBar(title = { Text("Settings") })
         Button(onClick = onBack, modifier = Modifier.padding(8.dp)) { Text("Back") }
         Text("Profile: ${profile.name}", modifier = Modifier.padding(8.dp))
-        RoutingProfile.entries.filter { it != RoutingProfile.SOS }.forEach { p ->
+        RoutingProfile.entries.forEach { p ->
             Button(
                 onClick = { scope.launch { prefs.setProfile(p) } },
                 modifier = Modifier.padding(4.dp),
