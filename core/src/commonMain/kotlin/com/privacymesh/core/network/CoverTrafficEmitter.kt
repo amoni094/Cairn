@@ -37,6 +37,7 @@ class CoverTrafficEmitter @Inject constructor(
     private val sphinx: SphinxLayer,
     private val reticulum: ReticulumBridge,
     private val draftQueue: DraftQueue? = null,
+    private val dummyPartner: DummyPartnerEmitter? = null,
 ) {
 
     private val secureRandom = SecureRandom()
@@ -48,6 +49,16 @@ class CoverTrafficEmitter @Inject constructor(
 
     /** Cover=true, real=false. Test hook; null in production. */
     internal var recordEmits: MutableList<Boolean>? = null
+
+    /** Innermost payload of the last emit (LXMF `0xA2` or COVER_MAGIC). Test hook. */
+    @Volatile
+    internal var lastEmittedInner: ByteArray? = null
+
+    /** Test hook for Loopix slot priority: real > dummy LXMF > COVER_MAGIC. */
+    internal enum class EmitKind { REAL, DUMMY_LXMF, COVER }
+
+    @Volatile
+    internal var lastKind: EmitKind? = null
 
     /** Test hook; production samples Exp([RoutingProfileState.effectiveCoverIntervalMs]). */
     internal var delaySampler: () -> Long = { sampleFromProfile() }
@@ -87,6 +98,8 @@ class CoverTrafficEmitter @Inject constructor(
                 ?: ByteArray(SphinxLayer.DEST_LEN)
             reticulum.send(dest, real)
             lastEmitted = real
+            lastEmittedInner = null
+            lastKind = EmitKind.REAL
             recordEmits?.add(false)
             return real
         }
@@ -94,9 +107,20 @@ class CoverTrafficEmitter @Inject constructor(
             val slotted = draftQueue.sendNextSlotted()
             if (slotted != null) {
                 lastEmitted = slotted
+                lastEmittedInner = null
+                lastKind = EmitKind.REAL
                 recordEmits?.add(false)
                 return slotted
             }
+        }
+        dummyPartner?.pollReady()?.let { dummy ->
+            val dest = dummy.destMeshId.copyOf(SphinxLayer.DEST_LEN)
+            reticulum.send(dest, dummy.sphinxPacket)
+            lastEmitted = dummy.sphinxPacket
+            lastEmittedInner = dummy.lxmfWire
+            lastKind = EmitKind.DUMMY_LXMF
+            recordEmits?.add(true)
+            return dummy.sphinxPacket
         }
         val mixes = tracker.mixSet().distinctBy { meshKey(it.meshId) }
         if (mixes.size < SphinxLayer.HOPS) {
@@ -117,6 +141,7 @@ class CoverTrafficEmitter @Inject constructor(
         secureRandom.nextBytes(inner)
         inner[0] = InboundPacketHandler.COVER_MAGIC_0
         inner[1] = InboundPacketHandler.COVER_MAGIC_1
+        val innerCopy = inner.copyOf()
         val wrapped = sphinx.wrap(routed, inner)
         inner.fill(0)
         if (wrapped is AppResult.Failure) return null
@@ -124,6 +149,8 @@ class CoverTrafficEmitter @Inject constructor(
         val firstHop = chosen.first().meshId.copyOf(SphinxLayer.DEST_LEN)
         reticulum.send(firstHop, wire)
         lastEmitted = wire
+        lastEmittedInner = innerCopy
+        lastKind = EmitKind.COVER
         recordEmits?.add(true)
         SecureLog.t(TAG) { "cover emitted" }
         return wire

@@ -2,6 +2,7 @@ package com.privacymesh.core.messaging
 
 import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.SphinxLayer
+import com.privacymesh.core.network.DummyPartnerEmitter
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.network.ReticulumBridge
@@ -37,6 +38,7 @@ class DraftQueue @Inject constructor(
     private val preferences: MeshPreferences,
     private val tracker: MixCapableTracker,
     private val loopProbes: LoopProbeTracker,
+    private val dummyPartner: DummyPartnerEmitter? = null,
 ) {
     private val mutex = Mutex()
     /** Row ids currently wrapping/sending; claimed under [mutex] so enqueue+flush cannot double-send. */
@@ -141,6 +143,9 @@ class DraftQueue @Inject constructor(
             inFlight.remove(id)
             messages.mark(id, status)
         }
+        if (status == MessageRepository.STATUS_SENT) {
+            dummyPartner?.onRealSent(destinationMeshId, DummyPartnerEmitter.padBucketForWire(wire))
+        }
     }
 
     /**
@@ -176,6 +181,12 @@ class DraftQueue @Inject constructor(
             inFlight.remove(claimed.id)
             if (wire != null) messages.mark(claimed.id, MessageRepository.STATUS_SENT)
             else messages.mark(claimed.id, MessageRepository.STATUS_QUEUED)
+        }
+        if (wire != null) {
+            dummyPartner?.onRealSent(
+                conversation.peerMeshId,
+                DummyPartnerEmitter.padBucketForWire(claimed.content),
+            )
         }
         wire
     }

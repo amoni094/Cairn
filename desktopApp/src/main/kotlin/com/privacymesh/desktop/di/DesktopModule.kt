@@ -12,6 +12,8 @@ import com.privacymesh.core.messaging.MessageRepository
 import com.privacymesh.core.network.AnnounceHandler
 import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.CoverTrafficEmitter
+import com.privacymesh.core.network.DummyPartnerEmitter
+import com.privacymesh.core.network.DummyPartnerGate
 import com.privacymesh.core.network.InboundPacketHandler
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.MixCapableTracker
@@ -68,14 +70,16 @@ object DesktopModule {
         single { ReplayCache(get()) }
         single { ConversationManager(get()) }
         single { MessageRepository(get()) }
-        single { DraftQueue(get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+        single { DummyPartnerGate() }
+        single { DummyPartnerEmitter(get(), get(), get(), get(), get(), get(), get()) }
+        single { DraftQueue(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
         single { AnnounceHandler(get(), get(), get(), get()) }
         single { ReticulumBridge(isLowRam = false) }
         single { TcpBearerManager() }
         single { TorBearerManager() }
         single { BearerManager(listOf(get<TcpBearerManager>(), get<TorBearerManager>())) }
         single { InboundPacketHandler(get(), get(), get(), get(), get(), get()) }
-        single { CoverTrafficEmitter(get(), get(), get(), get()) }
+        single { CoverTrafficEmitter(get(), get(), get(), get(), get()) }
         single<BootstrapClient?> { null } // disabled by default; set serverHost to enable
         single { DesktopDaemon(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
         single {
