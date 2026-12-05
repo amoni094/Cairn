@@ -63,7 +63,7 @@ class DraftQueue @Inject constructor(
                     val wire = envelope.encode((sealed as AppResult.Success).value)
                     val id = messages.insertOutbound(draft.conversationId, wire, meshId, profile)
                     conversations.touch(draft.conversationId, draft.profileOverride)
-                    trySend(id, profile, wire)
+                    trySend(id, profile, wire, conversation.peerMeshId)
                     AppResult.Success(id)
                 } finally {
                     senderPrivate.fill(0)
@@ -74,7 +74,7 @@ class DraftQueue @Inject constructor(
         }
     }
 
-    private suspend fun trySend(id: Long, profile: RoutingProfile, wire: ByteArray) {
+    private suspend fun trySend(id: Long, profile: RoutingProfile, wire: ByteArray, destinationMeshId: ByteArray) {
         when (profile) {
             RoutingProfile.MAX_PRIVACY -> {
                 val candidates = tracker.mixSet().map { peer ->
@@ -92,7 +92,7 @@ class DraftQueue @Inject constructor(
                 val path = pathSelector.select(
                     profile = profile,
                     candidates = candidates,
-                    destinationMeshId = conversation.peerMeshId,
+                    destinationMeshId = destinationMeshId,
                     messageId = id,
                 )
                 if (path is AppResult.Failure) {

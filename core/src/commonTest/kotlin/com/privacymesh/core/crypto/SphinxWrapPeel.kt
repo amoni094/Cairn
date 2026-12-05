@@ -4,6 +4,9 @@ import com.privacymesh.core.util.AppResult
 import kotlin.test.Test
 import kotlin.test.assertTrue
 
+/**
+ * Sphinx round-trip test: wrap 3 hops, peel each hop in order, verify plaintext survives.
+ */
 class SphinxWrapPeel {
     @Test
     fun `sphinx wrap then peel round-trips plaintext`() {
@@ -22,9 +25,10 @@ class SphinxWrapPeel {
         assertTrue(wrapped is AppResult.Success)
         var packet = (wrapped as AppResult.Success).value
         var lastPayload = packet.payload
-        for (priv in privs) {
+
+        for ((idx, priv) in privs.withIndex()) {
             val peeled = layer.processHop(priv, packet)
-            assertTrue(peeled is AppResult.Success, "peel failed: $peeled")
+            assertTrue(peeled is AppResult.Success, "peel failed at hop $idx: $peeled")
             packet = (peeled as AppResult.Success).value.packet
             lastPayload = packet.payload
         }

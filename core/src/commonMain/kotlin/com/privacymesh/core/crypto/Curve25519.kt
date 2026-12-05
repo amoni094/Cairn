@@ -61,7 +61,22 @@ internal object Curve25519 {
     }
 
     /**
-     * Shared secret. Returns null if [peerPublic] is identity/low-order or the
+     * Like [sharedSecret] but takes a pre-accumulated scalar (output of [scalarProduct])
+     * and does NOT apply RFC 7748 clamping — the scalar is used as-is (decoded from LE).
+     *
+     * Used by Sphinx [SphinxLayer] to compute shared secrets for hops beyond the first,
+     * where the scalar is a product of the ephemeral key and blinding factors (mod l),
+     * and re-clamping would corrupt the mathematical relationship.
+     */
+    fun sharedSecretAccumulated(accumulatedScalar: ByteArray, peerPublic: ByteArray): ByteArray? {
+        if (peerPublic.size != 32 || accumulatedScalar.size != 32) return null
+        if (isLowOrder(peerPublic)) return null
+        val ss = encodeU(mul(decodeScalar(accumulatedScalar), decodeU(peerPublic)))
+        if (ss.all { it == 0.toByte() }) return null
+        return ss
+    }
+
+    /**
      * product is the identity (all-zero).
      */
     fun sharedSecret(priv: ByteArray, peerPublic: ByteArray): ByteArray? {
@@ -90,6 +105,24 @@ internal object Curve25519 {
             if (diff == 0) return true
         }
         return false
+    }
+
+    /**
+     * Multiplies two Curve25519 scalars modulo the group order l.
+     *
+     * Used by Sphinx [wrap] to accumulate the blinding chain so that the
+     * DH scalar at hop i equals ephemeral * b0 * b1 * ... * b(i-1) (mod l).
+     *
+     * Inputs are decoded as 32-byte little-endian unsigned integers.
+     * Result is NOT clamped; [sharedSecret] and [blind] clamp internally.
+     */
+    fun scalarProduct(a: ByteArray, b: ByteArray): ByteArray {
+        require(a.size == 32 && b.size == 32) { "scalarProduct requires 32-byte scalars" }
+        val ai = leToInt(a)
+        // Clamp b before multiplying, matching what blind() and sharedSecret() do with the blind scalar.
+        val bc = b.copyOf(); clamp(bc)
+        val bi = leToInt(bc); bc.fill(0)
+        return intToLe(ai.multiply(bi).mod(GROUP_ORDER))
     }
 
     /** Blind alpha: encode(u * blind_scalar). */
@@ -133,6 +166,25 @@ internal object Curve25519 {
         for (i in b.indices) rev[b.size - i] = b[i]
         return BigInteger(rev)
     }
+
+    /**
+     * Encodes a BigInteger as a 32-byte little-endian unsigned integer.
+     * Inverse of [leToInt].
+     */
+    private fun intToLe(v: BigInteger): ByteArray {
+        val out = ByteArray(32)
+        // BigInteger.toByteArray() is big-endian, two's-complement (may have leading 0x00)
+        val be = v.toByteArray()
+        // Strip optional leading sign byte
+        val stripped = if (be.size > 32 && be[0] == 0.toByte()) be.copyOfRange(1, be.size) else be
+        // Reverse into little-endian output, left-pad with zeros if shorter than 32 bytes
+        for (i in stripped.indices) {
+            if (i < 32) out[stripped.size - 1 - i] = stripped[i]
+        }
+        return out
+    }
+
+    private val GROUP_ORDER = BigInteger("7237005577332262213973186563042994240857116359379907606001950938285454250989")
 
     private fun mul(k: BigInteger, u: BigInteger): BigInteger {
         var x1 = u

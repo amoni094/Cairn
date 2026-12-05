@@ -18,7 +18,8 @@ internal class JvmDatabase(
     storagePath: String,
     passphrase: ByteArray,
 ) {
-    val connection: Connection
+    lateinit var connection: Connection
+        private set
 
     init {
         require(passphrase.size == PASSPHRASE_BYTES && passphrase.any { it != 0.toByte() }) {

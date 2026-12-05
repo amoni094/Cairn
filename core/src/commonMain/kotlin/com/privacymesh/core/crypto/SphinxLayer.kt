@@ -67,31 +67,55 @@ class SphinxLayer @Inject constructor() {
         try {
             for (i in 0 until HOPS) {
                 alphas[i] = alpha
-                val ss = Curve25519.sharedSecret(priv, hops[i].publicKey)
-                    ?: return AppResult.Failure("X25519 rejected mix public key")
+                // For hop 0: priv == ephemeral (clamped); use sharedSecret which re-clamps (idempotent).
+                // For hop i>0: priv is an accumulated scalar = ephemeral * b0 * ... * b_{i-1} (mod l),
+                // already incorporating clamped blinding factors. Do NOT re-clamp or the relationship
+                // X25519(priv_acc, hop_pub) == X25519(hop_priv, alpha_i) would break.
+                val ss = if (i == 0) {
+                    Curve25519.sharedSecret(priv, hops[i].publicKey)
+                } else {
+                    Curve25519.sharedSecretAccumulated(priv, hops[i].publicKey)
+                } ?: return AppResult.Failure("X25519 rejected mix public key")
                 try {
                     shared[i] = ss
                     keys[i] = HopKeys.derive(ss)
                     val blind = HkdfSha256.derive(ss, LABEL_BLIND, 32)
                     alpha = Curve25519.blind(alpha, blind)
+                    // Accumulate: newPriv = priv * blind (mod group order) so that
+                    // X25519(newPriv, hop_pub) == X25519(hop_priv, alpha) for all future hops.
+                    val newPriv = Curve25519.scalarProduct(priv, blind)
                     if (priv !== ephemeral) priv.fill(0)
-                    priv = blind
+                    blind.fill(0)
+                    priv = newPriv
                 } finally {
                     ss.fill(0)
                 }
             }
-            // Danezis §3: filler XORs each hop's header PRG into a shifting suffix window.
-            // Uses the same enc key+nonce as header encrypt (not a separate filler key).
-            // The filler PRG at hop i covers only the suffix that becomes visible after
-            // (i+1) left-shifts of BLOCK_LEN during peel, so β stays indistinguishable.
-            var filler = ByteArray(BETA_LEN)
+            // Sphinx filler: sets filler[(i+1)*B..(i+2)*B-1] for each i in 0..HOPS-2
+            // so that peel i's reconstructed nextBeta tail equals keystream_i[tail..],
+            // which makes the gamma check for hop i+1 pass. Formula derived from the
+            // requirement that beta_{i+1}[tail..tail+B] == ks_i[tail..tail+B]:
+            //
+            //   filler[(i+1)*B + b] = XOR_j{i..HOPS-1}( ks_j[ tail - max(0,j-i-1)*B + b ] )
+            //
+            // where tail = BETA_LEN - BLOCK_LEN.
+            // All keystreams are computed upfront and wiped after this block.
+            val prgStreams = Array(HOPS) { i -> ChaCha20.xor(keys[i].enc, keys[i].nonce, ByteArray(BETA_LEN)) }
+            val filler = ByteArray(BETA_LEN)
+            val tail = BETA_LEN - BLOCK_LEN
             for (i in 0 until HOPS - 1) {
-                val prg = ChaCha20.xor(keys[i].enc, keys[i].nonce, ByteArray(BETA_LEN))
-                val off = (i + 1) * BLOCK_LEN
-                for (j in off until BETA_LEN) {
-                    filler[j] = (filler[j].toInt() xor prg[j].toInt()).toByte()
+                for (b in 0 until BLOCK_LEN) {
+                    var v = 0
+                    for (j in i until HOPS) {
+                        val offset = tail - maxOf(0, j - i - 1) * BLOCK_LEN + b
+                        if (offset in 0 until BETA_LEN) {
+                            v = v xor (prgStreams[j][offset].toInt() and 0xFF)
+                        }
+                    }
+                    filler[(i + 1) * BLOCK_LEN + b] = v.toByte()
                 }
             }
+            prgStreams.forEach { it.fill(0) }
             var beta = filler
             var gamma = ByteArray(GAMMA_LEN)
             var payloadCt = payload
