@@ -285,6 +285,8 @@ class DummyPartnerEmitterTest {
         override suspend fun get(id: Long): ConversationEntity? = rows.find { it.id == id }
         override suspend fun byPeer(peerMeshId: ByteArray): ConversationEntity? =
             rows.find { it.peerMeshId.contentEquals(peerMeshId) }
+        override suspend fun byIdentityX25519(identityX25519: ByteArray): ConversationEntity? =
+            rows.find { it.identityX25519?.contentEquals(identityX25519) == true }
         override suspend fun upsert(entity: ConversationEntity): Long {
             rows += entity
             return entity.id
