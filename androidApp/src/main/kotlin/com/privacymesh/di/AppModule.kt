@@ -6,6 +6,7 @@ import com.privacymesh.core.crypto.KeyManager
 import com.privacymesh.core.crypto.NaclBridge
 import com.privacymesh.core.network.AndroidTorAvailability
 import com.privacymesh.core.network.BearerManager
+import com.privacymesh.core.network.DummyPartnerGate
 import com.privacymesh.core.network.MeshPreferences
 import com.privacymesh.core.network.ReticulumBridge
 import com.privacymesh.core.network.TorAvailability
@@ -42,6 +43,11 @@ object AppModule {
     @Provides
     @Singleton
     fun meshPreferences(impl: AndroidMeshPreferences): MeshPreferences = impl
+
+    @Provides
+    @Singleton
+    fun dummyPartnerGate(@ApplicationContext context: Context): DummyPartnerGate =
+        DummyPartnerGate(context)
 
     @Provides
     @Singleton
