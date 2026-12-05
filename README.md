@@ -24,8 +24,9 @@ On **Linux and macOS** it creates a TUN network interface (`pmesh0`). Any traffi
 is intercepted and routed through the mesh. For users without root access, a SOCKS5
 proxy on `127.0.0.1:1080` provides the same capability per-application.
 
-On **Windows** the SOCKS5 proxy is available now; a full TUN adapter via Wintun is
-planned for a future release.
+On **Windows** it creates a TUN adapter via Wintun when run as Administrator.
+Without admin, a SOCKS5 proxy on `127.0.0.1:1080` provides the same capability
+per-application.
 
 Packets are wrapped in Sphinx onion-encrypted envelopes before they leave your
 device. Each relay peels one layer, forwards the remainder, and learns nothing about
@@ -121,6 +122,30 @@ Minimum Android API: 26. JVM minimum: JDK 17.
 3. Select a routing profile (Balanced for everyday use, Max Privacy for sensitive work)
 4. The status bar shows the mesh connection state and hop count
 
+**Linux:**
+- Download `privacymesh_0.1.0_amd64.deb` from GitHub Releases
+- `sudo dpkg -i privacymesh_0.1.0_amd64.deb`
+- First run: `sudo privacymesh-install-helper` (installs setuid TUN helper, one-time)
+- Then: `privacymesh` (no sudo needed after helper install)
+- Or as a background service: `sudo systemctl enable --now privacymesh`
+
+**macOS:**
+- Download `PrivacyMesh-0.1.0.dmg` from GitHub Releases
+- Drag to Applications
+- First run requires allowing the app in System Settings > Privacy & Security
+- TUN device creation requires entering your password once (macOS privilege prompt)
+- Or as a background service: `sudo cp packaging/macos/com.privacymesh.plist /Library/LaunchDaemons/ && sudo launchctl load /Library/LaunchDaemons/com.privacymesh.plist`
+
+**Windows:**
+- Download `PrivacyMesh-0.1.0-Setup.exe` from GitHub Releases
+- Run the installer (requires Administrator — needed to install the TUN driver)
+- Or: download the portable `PrivacyMesh-0.1.0.msi`
+- Wintun driver is bundled; no separate download needed
+- After install: PrivacyMesh appears in Start Menu and Desktop
+- For the TUN VPN: runs with admin privileges (prompted on first connect)
+- For SOCKS5 proxy only (no admin): run `privacymesh.exe --socks5-only`; configure your browser/app to use proxy `127.0.0.1:1080`
+- As a background service (admin): run `install-service.bat` from the install directory
+
 ---
 
 ## Build
@@ -133,6 +158,9 @@ Requires JDK 21 (Temurin recommended) and Android SDK for the Android target.
 
 # Desktop JVM
 ./gradlew :desktopApp:run
+
+# Windows MSI (jpackage; run on Windows with WiX)
+./gradlew :desktopApp:packageMsi
 
 # Protocol core tests (25 tests: Sphinx, Curve25519, ChaCha20, HKDF, HMAC)
 ./gradlew :core:jvmTest
@@ -158,7 +186,7 @@ privacy-mesh-kmp/
 ├── androidApp/     Android: VpnService (routes all device traffic), VPN UI,
 │                   SOS beacon, settings and routing profile selection.
 │
-└── desktopApp/     JVM: TUN device (Linux/macOS via JNA, Windows stub),
+└── desktopApp/     JVM: TUN device (Linux/macOS via JNA, Windows Wintun),
                     SOCKS5 proxy server (port 1080), tunnel status UI.
 ```
 
@@ -174,9 +202,11 @@ communication in a life-safety situation.
 - LoRa hardware support requires a physical LoRa module; device drivers are
   platform-specific and not yet included.
 - Reticulum network stack integration (RF bearers) is experimental.
-- Windows TUN uses Wintun (`wintun.dll`). The DLL is not bundled — obtain it from
-  https://www.wintun.net/ (MIT licence) and place it in the app directory or PATH.
-  Administrator privileges are required to create the adapter.
+- Windows TUN uses Wintun (`wintun.dll`, MIT, WireGuard LLC). Release installers
+  bundle the DLL; source builds need the binary from https://www.wintun.net/
+  in the app directory, on PATH, or at
+  `desktopApp/src/main/resources/win32-x86-64/wintun.dll`. Administrator
+  privileges are required to create the adapter. See `packaging/windows/`.
 - Desktop SQLite is not encrypted in Phase 1 — protect the data directory with
   full-disk encryption and 0600 permissions.
 - A backdoored OS, compromised JVM, or unlocked stolen device can unwrap keys.
