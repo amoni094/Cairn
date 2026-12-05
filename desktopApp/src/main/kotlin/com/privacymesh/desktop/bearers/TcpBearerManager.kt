@@ -44,6 +44,7 @@ class TcpBearerManager(
     private var multicast: MulticastSocket? = null
     @Volatile private var inbound: ((ByteArray) -> Unit)? = null
     private val lifecycle = Mutex()
+    private val peers = java.util.concurrent.ConcurrentHashMap<String, Int>()
 
     override fun attachInbound(handler: (ByteArray) -> Unit) {
         inbound = handler
@@ -72,6 +73,7 @@ class TcpBearerManager(
     override suspend fun stop() = withContext(Dispatchers.IO) {
         lifecycle.withLock {
             scope?.cancel()
+            peers.clear()
             scope = null
             runCatching { server?.close() }
             runCatching { multicast?.close() }
@@ -83,19 +85,26 @@ class TcpBearerManager(
 
     override suspend fun send(destination: ByteArray, payload: ByteArray): Boolean =
         withContext(Dispatchers.IO) {
-            // Phase 1: destination is unused; broadcast payload to localhost:port peers.
-            try {
-                Socket().use { socket ->
-                    socket.connect(InetSocketAddress("127.0.0.1", port), CONNECT_TIMEOUT_MS)
-                    socket.soTimeout = SO_TIMEOUT_MS
-                    socket.getOutputStream().write(payload)
-                    socket.getOutputStream().flush()
+            val targets = mutableListOf("127.0.0.1")
+            targets.addAll(peers.keys)
+            var anySucceeded = false
+            for (target in targets) {
+                try {
+                    Socket().use { socket ->
+                        socket.connect(InetSocketAddress(target, port), CONNECT_TIMEOUT_MS)
+                        socket.soTimeout = SO_TIMEOUT_MS
+                        socket.getOutputStream().write(payload)
+                        socket.getOutputStream().flush()
+                    }
+                    anySucceeded = true
+                } catch (_: Exception) {
+                    SecureLog.w(TAG, "send failed to $target:$port")
                 }
-                true
-            } catch (_: Exception) {
-                false
             }
+            anySucceeded
         }
+
+    fun peerCount(): Int = peers.size
 
     private suspend fun acceptLoop(ss: ServerSocket) {
         val job = scope ?: return
@@ -124,6 +133,11 @@ class TcpBearerManager(
             try {
                 val packet = DatagramPacket(buf, buf.size)
                 ms.receive(packet)
+                val peerIp = packet.address.hostAddress
+                if (peerIp != null && peerIp != "127.0.0.1") peers[peerIp] = port
+                if (packet.length > 0) {
+                    inbound?.invoke(packet.data.copyOf(packet.length))
+                }
             } catch (_: SocketTimeoutException) {
                 advertise(ms)
             } catch (_: Exception) {
