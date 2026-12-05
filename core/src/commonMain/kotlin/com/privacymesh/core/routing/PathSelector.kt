@@ -103,7 +103,16 @@ class PathSelector @Inject constructor(
                 hop.peer.interfaceIsRf &&
                 hopAllowedJurisdiction(profile, hop)
         }
-        if (mixable.size < hopCount) {
+        val mixSet = mixable.distinctBy { meshKey(it.peer.meshId) }
+        if (profile.minMixSetSize > hopCount && mixSet.size < profile.minMixSetSize) {
+            SecureLog.d("PathSelector") {
+                "Mix set too small: ${mixSet.size} < ${profile.minMixSetSize}, queuing"
+            }
+            return AppResult.Failure(
+                "Mix set too small: ${mixSet.size} < ${profile.minMixSetSize}, queuing",
+            )
+        }
+        if (mixSet.size < hopCount) {
             return AppResult.Failure("Fewer than $hopCount MIX_CAPABLE RF peers; queue and retry")
         }
         val pools = ArrayList<List<CandidateHop>>(hopCount)
@@ -297,6 +306,9 @@ class PathSelector @Inject constructor(
         if (profile == RoutingProfile.MAX_PRIVACY && jurisdiction.isNullOrBlank()) return false
         return !isAu(jurisdiction) && !isAu(hop.geographicRegion)
     }
+
+    private fun meshKey(id: ByteArray): String =
+        id.joinToString("") { b -> "%02x".format(b) }
 
     private fun isAu(code: String?): Boolean {
         val c = code?.uppercase() ?: return false

@@ -1,35 +1,35 @@
 import Foundation
 import Network
+import Security
 
-/// UDP multicast 224.0.0.251:5353 for discovery; unicast UDP once a peer IP is known.
+/// DNS-SD `_mesh._tcp` discovery (deniable generic type) plus unicast UDP data.
+/// Identity is not in the beacon; peers use the LXMF announce after connect.
 final class WifiLanBearer {
-    static let multicastHost = "224.0.0.251"
-    static let multicastPort: UInt16 = 5353
+    static let serviceType = "_mesh._tcp"
     static let dataPort: UInt16 = 7788
-    static let magic = Data("PM01".utf8)
 
     var onPacket: ((Data) -> Void)?
     var onPeer: ((String, UInt16) -> Void)?
 
     private var listener: NWListener?
-    private var mcastConnection: NWConnection?
+    private var browser: NWBrowser?
     private var peers: [String: UInt16] = [:]
     private let lock = NSLock()
+    private let instanceName: String = WifiLanBearer.randomInstanceName()
     private var announceTimer: DispatchSourceTimer?
-    private var meshId: Data = Data()
 
     func start(meshId: Data) {
-        self.meshId = meshId
+        _ = meshId
         startListener()
-        startMulticast()
-        startAnnounce()
+        startBrowser()
+        startAnnounceJitter()
     }
 
     func stop() {
         announceTimer?.cancel()
         announceTimer = nil
         listener?.cancel()
-        mcastConnection?.cancel()
+        browser?.cancel()
         lock.lock(); peers.removeAll(); lock.unlock()
     }
 
@@ -53,71 +53,74 @@ final class WifiLanBearer {
         do {
             let params = NWParameters.udp
             params.allowLocalEndpointReuse = true
-            listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: Self.dataPort)!)
-            listener?.newConnectionHandler = { [weak self] conn in
+            params.includePeerToPeer = true
+            let listener = try NWListener(using: params, on: NWEndpoint.Port(rawValue: Self.dataPort)!)
+            listener.service = NWListener.Service(name: instanceName, type: Self.serviceType)
+            listener.newConnectionHandler = { [weak self] conn in
                 conn.start(queue: .global(qos: .utility))
                 self?.receive(on: conn)
             }
-            listener?.start(queue: .global(qos: .utility))
+            listener.start(queue: .global(qos: .utility))
+            self.listener = listener
         } catch {
             // Port in use — still usable as client.
         }
     }
 
-    private func startMulticast() {
-        let host = NWEndpoint.Host(Self.multicastHost)
-        let port = NWEndpoint.Port(rawValue: Self.multicastPort)!
-        let params = NWParameters.udp
-        params.allowLocalEndpointReuse = true
-        mcastConnection = NWConnection(host: host, port: port, using: params)
-        mcastConnection?.start(queue: .global(qos: .utility))
-        receiveMcast()
+    private func startBrowser() {
+        let params = NWParameters()
+        params.includePeerToPeer = true
+        let browser = NWBrowser(for: .bonjour(type: Self.serviceType, domain: "local."), using: params)
+        browser.browseResultsChangedHandler = { [weak self] results, _ in
+            guard let self else { return }
+            for result in results {
+                if case let .service(name, _, _, _) = result.endpoint, name == self.instanceName {
+                    continue
+                }
+                self.resolve(result)
+            }
+        }
+        browser.start(queue: .global(qos: .utility))
+        self.browser = browser
     }
 
-    private func startAnnounce() {
+    /// Bonjour is OS-paced; keep a jittered no-op tick so we never fall back to a fixed 5s custom beacon.
+    private func startAnnounceJitter() {
+        scheduleNextJitter()
+    }
+
+    private func scheduleNextJitter() {
+        announceTimer?.cancel()
         let timer = DispatchSource.makeTimerSource(queue: .global(qos: .utility))
-        timer.schedule(deadline: .now(), repeating: 5.0)
-        timer.setEventHandler { [weak self] in self?.emitAnnounce() }
+        let delay = Double.random(in: 3.0...10.0)
+        timer.schedule(deadline: .now() + delay)
+        timer.setEventHandler { [weak self] in
+            self?.scheduleNextJitter()
+        }
         timer.resume()
         announceTimer = timer
     }
 
-    private func emitAnnounce() {
-        var payload = Self.magic
-        payload.append(meshId)
-        var port = Self.dataPort.bigEndian
-        payload.append(Data(bytes: &port, count: 2))
-        mcastConnection?.send(content: payload, completion: .contentProcessed { _ in })
-    }
-
-    private func receiveMcast() {
-        mcastConnection?.receiveMessage { [weak self] data, ctx, _, err in
-            defer { self?.receiveMcast() }
-            guard let self, let data, data.count >= 4 + 16 + 2, data.prefix(4) == Self.magic else { return }
-            let id = data.subdata(in: 4..<20)
-            if id == self.meshId { return }
-            let port = (UInt16(data[20]) << 8) | UInt16(data[21])
-            if let endpoint = ctx?.protocolMetadata, false {
-                _ = endpoint
+    private func resolve(_ result: NWBrowser.Result) {
+        let conn = NWConnection(to: result.endpoint, using: .udp)
+        conn.stateUpdateHandler = { [weak self] state in
+            guard let self else { return }
+            if case .ready = state {
+                if case let .hostPort(host, port) = conn.currentPath?.remoteEndpoint {
+                    self.remember(host: "\(host)", port: port.rawValue)
+                }
             }
-            // Path is not always populated; peer IP is filled when a unicast arrives.
-            self.onPeer?(id.map { String(format: "%02x", $0) }.joined(), port)
         }
+        conn.start(queue: .global(qos: .utility))
+        receive(on: conn)
     }
 
     private func receive(on conn: NWConnection) {
         conn.receiveMessage { [weak self] data, _, _, err in
             if let data, !data.isEmpty {
-                if data.prefix(4) == Self.magic, data.count >= 22 {
-                    let port = (UInt16(data[20]) << 8) | UInt16(data[21])
-                    if case let .hostPort(host, _) = conn.currentPath?.remoteEndpoint {
-                        self?.remember(host: "\(host)", port: port)
-                    }
-                } else {
-                    self?.onPacket?(data)
-                    if case let .hostPort(host, port) = conn.currentPath?.remoteEndpoint {
-                        self?.remember(host: "\(host)", port: port.rawValue)
-                    }
+                self?.onPacket?(data)
+                if case let .hostPort(host, port) = conn.currentPath?.remoteEndpoint {
+                    self?.remember(host: "\(host)", port: port.rawValue)
                 }
             }
             if err == nil { self?.receive(on: conn) }
@@ -139,5 +142,11 @@ final class WifiLanBearer {
         conn.send(content: packet, completion: .contentProcessed { _ in
             conn.cancel()
         })
+    }
+
+    private static func randomInstanceName() -> String {
+        var bytes = [UInt8](repeating: 0, count: 4)
+        _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
+        return bytes.map { String(format: "%02x", $0) }.joined()
     }
 }

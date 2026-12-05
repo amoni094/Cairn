@@ -40,14 +40,30 @@ enum class RoutingProfile {
             else -> 0.0
         }
 
+    /**
+     * Minimum distinct MIX_CAPABLE nodes before this profile may send.
+     * Path count (MIN_SURVIVORS_*) is not a substitute for node-set size.
+     */
+    val minMixSetSize: Int
+        get() = when (this) {
+            SOS -> 1
+            BALANCED -> 3
+            INTERNET_DOWN_RELAY -> 5
+            MAX_PRIVACY -> 20
+        }
+
     /** Mean Poisson interval for cover traffic in ms. 0 = no cover. */
     val coverIntervalMs: Long
         get() = when (this) {
             SOS -> 0L
             INTERNET_DOWN_RELAY -> 10_000L
             BALANCED -> 5_000L
-            MAX_PRIVACY -> 2_000L
+            MAX_PRIVACY -> MIX_EMIT_INTERVAL_MS
         }
+
+    /** Mix-relay cover rate: independent of the user's UI profile. */
+    val mixEmitIntervalMs: Long
+        get() = MIX_EMIT_INTERVAL_MS
 
     /**
      * Mean interval after battery-saver (half the rate when true).
@@ -121,6 +137,8 @@ enum class RoutingProfile {
         }
 
     companion object {
+        /** Cover mean used by mix relays regardless of UI profile. */
+        const val MIX_EMIT_INTERVAL_MS = 2_000L
         var rendezvousUrl: String? = null
     }
 }
@@ -132,8 +150,22 @@ enum class RoutingProfile {
 data class RoutingProfileState(
     val profile: RoutingProfile,
     val batterySaverMode: Boolean = false,
+    val isMixRelay: Boolean = false,
 ) {
     val coverIntervalMs: Long get() = profile.coverIntervalMs
     val effectiveCoverIntervalMs: Long
         get() = profile.effectiveCoverIntervalMs(batterySaverMode)
+
+    /**
+     * Interval the cover emitter actually samples. Mix relays always use
+     * [RoutingProfile.MIX_EMIT_INTERVAL_MS] so emission rate does not leak
+     * the user's UI profile. Non-relays keep per-profile [coverIntervalMs].
+     * SOS never emits cover.
+     */
+    fun emitIntervalMs(): Long {
+        if (profile == RoutingProfile.SOS) return 0L
+        val mean = if (isMixRelay) RoutingProfile.MIX_EMIT_INTERVAL_MS else profile.coverIntervalMs
+        if (mean == 0L) return 0L
+        return if (batterySaverMode) mean * 2 else mean
+    }
 }

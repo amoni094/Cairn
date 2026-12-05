@@ -25,7 +25,7 @@ class AdvancedRoutingConfigTest {
     @Test
     fun `DEFAULT config produces no constraints — all mix RF bearers allowed`() = runTest {
         val selector = selector(AdvancedRoutingConfig.DEFAULT)
-        val candidates = mixPeers(count = 16)
+        val candidates = mixPeers(count = 20)
         val result = selector.select(RoutingProfile.MAX_PRIVACY, candidates)
         assertTrue(result is AppResult.Success, "DEFAULT must still find a 3-hop mix path")
         val path = (result as AppResult.Success).value
@@ -38,8 +38,8 @@ class AdvancedRoutingConfigTest {
     fun `excluded bearer removes peers with that bearer from candidates`() = runTest {
         val config = AdvancedRoutingConfig(globalExcludedBearers = setOf(BearerType.BLE))
         val selector = selector(config)
-        val candidates = mixPeers(count = 16, bearer = BearerType.BLE) +
-            mixPeers(count = 16, bearer = BearerType.WIFI_DIRECT, idOffset = 50)
+        val candidates = mixPeers(count = 20, bearer = BearerType.BLE) +
+            mixPeers(count = 20, bearer = BearerType.WIFI_DIRECT, idOffset = 50)
         val result = selector.select(RoutingProfile.MAX_PRIVACY, candidates, configOverride = config)
         assertTrue(result is AppResult.Success)
         val path = (result as AppResult.Success).value
@@ -52,7 +52,7 @@ class AdvancedRoutingConfigTest {
         val config = AdvancedRoutingConfig(globalExcludedBearers = emptySet())
         val selector = selector(config)
         val au = mixPeers(count = 8, jurisdiction = "AU", idOffset = 0)
-        val ch = mixPeers(count = 16, jurisdiction = "CH", idOffset = 40)
+        val ch = mixPeers(count = 20, jurisdiction = "CH", idOffset = 40)
         val result = selector.select(RoutingProfile.MAX_PRIVACY, au + ch, configOverride = config)
         assertTrue(result is AppResult.Success)
         val path = (result as AppResult.Success).value
@@ -72,7 +72,7 @@ class AdvancedRoutingConfigTest {
         val config = AdvancedRoutingConfig(routingTables = listOf(table))
         val selector = selector(config)
         val au = mixPeers(count = 8, jurisdiction = "AU", idOffset = 0)
-        val ch = mixPeers(count = 16, jurisdiction = "CH", idOffset = 40)
+        val ch = mixPeers(count = 20, jurisdiction = "CH", idOffset = 40)
         val result = selector.select(
             profile = RoutingProfile.MAX_PRIVACY,
             candidates = au + ch,
@@ -112,7 +112,7 @@ class AdvancedRoutingConfigTest {
     fun `empty candidate pool for a hop returns Failure queued`() = runTest {
         val config = AdvancedRoutingConfig(globalExcludedBearers = setOf(BearerType.BLE))
         val selector = selector(config)
-        val candidates = mixPeers(count = 16, bearer = BearerType.BLE)
+        val candidates = mixPeers(count = 20, bearer = BearerType.BLE)
         val result = selector.select(RoutingProfile.MAX_PRIVACY, candidates, configOverride = config)
         assertTrue(result is AppResult.Failure)
         val message = (result as AppResult.Failure).message
@@ -137,7 +137,7 @@ class AdvancedRoutingConfigTest {
             routingTables = listOf(table),
         )
         val selector = selector(config)
-        val ble = mixPeers(count = 16, bearer = BearerType.BLE)
+        val ble = mixPeers(count = 20, bearer = BearerType.BLE)
         val withTable = selector.select(
             profile = RoutingProfile.MAX_PRIVACY,
             candidates = ble,
@@ -169,7 +169,7 @@ class AdvancedRoutingConfigTest {
         val failed = selector.select(RoutingProfile.MAX_PRIVACY, direct, configOverride = config)
         assertTrue(failed is AppResult.Failure)
 
-        val mix = mixPeers(count = 4, bearer = BearerType.BLE)
+        val mix = mixPeers(count = 20, bearer = BearerType.BLE)
         val ok = selector.select(RoutingProfile.MAX_PRIVACY, mix, configOverride = config)
         assertTrue(ok is AppResult.Success)
         assertEquals(1, (ok as AppResult.Success).value.hops.size)
@@ -195,7 +195,7 @@ class AdvancedRoutingConfigTest {
         yield()
         val result = selector.select(
             profile = RoutingProfile.MAX_PRIVACY,
-            candidates = mixPeers(16),
+            candidates = mixPeers(20),
             messageId = 42L,
             configOverride = config,
         )
@@ -213,7 +213,7 @@ class AdvancedRoutingConfigTest {
         val selector = selector(config)
         val result = selector.select(
             profile = RoutingProfile.MAX_PRIVACY,
-            candidates = mixPeers(16),
+            candidates = mixPeers(20),
             configOverride = config,
         )
         assertTrue(result is AppResult.Failure)
@@ -233,7 +233,7 @@ class AdvancedRoutingConfigTest {
         yield()
         val result = selector.select(
             profile = RoutingProfile.MAX_PRIVACY,
-            candidates = mixPeers(16),
+            candidates = mixPeers(20),
             configOverride = config,
         )
         job.join()
@@ -244,7 +244,7 @@ class AdvancedRoutingConfigTest {
     @Test
     fun `HopCipherSuite DEFAULT leaves SphinxLayer cipher unchanged`() = runTest {
         val selector = selector(AdvancedRoutingConfig.DEFAULT)
-        val result = selector.select(RoutingProfile.MAX_PRIVACY, mixPeers(16))
+        val result = selector.select(RoutingProfile.MAX_PRIVACY, mixPeers(20))
         assertTrue(result is AppResult.Success)
         val path = (result as AppResult.Success).value
         assertTrue(path.hopCipherSuites.all { it == HopCipherSuite.DEFAULT })

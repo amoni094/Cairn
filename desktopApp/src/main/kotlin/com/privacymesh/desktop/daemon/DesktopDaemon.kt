@@ -15,6 +15,7 @@ import com.privacymesh.core.network.RendezvousClient
 import com.privacymesh.core.network.ReticulumBridge
 import com.privacymesh.core.network.createRendezvousHttpClient
 import com.privacymesh.core.routing.BearerType
+import com.privacymesh.core.routing.RoutingProfileState
 import com.privacymesh.core.routing.RoutingTable
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
@@ -27,6 +28,7 @@ import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
@@ -99,8 +101,9 @@ class DesktopDaemon(
                     SecureLog.i(TAG) { "desktop daemon running" }
                 }
                 val profile = preferences.profile()
-                coverTraffic.updateProfile(profile)
-                if (profile.usesCoverTraffic) {
+                val relay = preferences.meshRelay.first()
+                coverTraffic.updateProfile(RoutingProfileState(profile, isMixRelay = relay))
+                if (profile.usesCoverTraffic || relay) {
                     started.launch { coverTraffic.runForever() }
                 }
                 if (profile.rendezvousUrl != null) {
@@ -149,6 +152,18 @@ class DesktopDaemon(
         ) ?: return
         bearers.sendOnAll(ByteArray(16), payload)
         reticulum.announce()
+    }
+
+    /**
+     * Identity rotation breaks linkability to past announces but does not unlink
+     * old announces already recorded by passive observers.
+     */
+    suspend fun rotateIdentity(): AppResult<Unit> {
+        val result = keys.rotateIdentity()
+        if (result is AppResult.Success) {
+            sendSignedAnnounce()
+        }
+        return result
     }
 
     suspend fun stop() = lifecycle.withLock {

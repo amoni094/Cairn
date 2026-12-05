@@ -1,41 +1,18 @@
 import CoreBluetooth
-import CryptoKit
 import Foundation
 import os.log
 #if SWIFT_PACKAGE
 import PrivacyMeshCore
 #endif
 
-/// BLE peripheral + central. Service UUID is SHA-256("privacymesh-ble-v1") as RFC-4122 UUID.
-/// 448-byte Sphinx packets are fragmented over WRITE_WITHOUT_RESPONSE.
+/// BLE peripheral + central.
+/// Cover advertisement uses the standard Battery Service UUID (0x180F) so
+/// the mesh is deniable as a common peripheral. The data-channel
+/// characteristic UUID is HKDF(master, "ble-uuid-" + daysSinceEpoch).
+/// Service UUID rotates daily to prevent passive enumeration. Peers
+/// negotiate using the LXMF announce handshake after connecting.
 final class BleBearer: NSObject {
-    static let serviceUUID: CBUUID = {
-        let digest = SHA256.hash(data: Data("privacymesh-ble-v1".utf8))
-        var bytes = Array(digest.prefix(16))
-        bytes[6] = (bytes[6] & 0x0f) | 0x50
-        bytes[8] = (bytes[8] & 0x3f) | 0x80
-        let uuid = UUID(uuid: (
-            bytes[0], bytes[1], bytes[2], bytes[3],
-            bytes[4], bytes[5], bytes[6], bytes[7],
-            bytes[8], bytes[9], bytes[10], bytes[11],
-            bytes[12], bytes[13], bytes[14], bytes[15]
-        ))
-        return CBUUID(nsuuid: uuid)
-    }()
-
-    static let packetCharUUID: CBUUID = {
-        let digest = SHA256.hash(data: Data("privacymesh-ble-v1-pkt".utf8))
-        var bytes = Array(digest.prefix(16))
-        bytes[6] = (bytes[6] & 0x0f) | 0x50
-        bytes[8] = (bytes[8] & 0x3f) | 0x80
-        let uuid = UUID(uuid: (
-            bytes[0], bytes[1], bytes[2], bytes[3],
-            bytes[4], bytes[5], bytes[6], bytes[7],
-            bytes[8], bytes[9], bytes[10], bytes[11],
-            bytes[12], bytes[13], bytes[14], bytes[15]
-        ))
-        return CBUUID(nsuuid: uuid)
-    }()
+    static let coverServiceUUID = CBUUID(string: "180F")
 
     /// Fragment header: 1 magic 0xF1 + 2-byte BE msgId + 2-byte BE total + 2-byte BE offset + payload.
     static let fragMagic: UInt8 = BleReassembly.fragMagic
@@ -58,11 +35,17 @@ final class BleBearer: NSObject {
     private var advertising = false
     private let bleQueue = DispatchQueue(label: "com.privacymesh.ble", qos: .utility)
     private let log = OSLog(subsystem: "com.privacymesh.ios.tunnel", category: "ble")
+    private let packetCharUUID: CBUUID
 
     /// False when scanning only (no established peripheral / no subscribers).
     var canSend: Bool {
         advertising && !(packetCharacteristic?.subscribedCentrals?.isEmpty ?? true)
             || !writeChars.isEmpty
+    }
+
+    override init() {
+        packetCharUUID = BleBearer.dailyCharacteristicUUID()
+        super.init()
     }
 
     func start() {
@@ -127,6 +110,26 @@ final class BleBearer: NSObject {
     private func discardPeer(_ id: UUID) {
         assembler.discardPeer(id)
     }
+
+    /// Daily rotating GATT characteristic UUID (RFC 4122 version 4 bits).
+    private static func dailyCharacteristicUUID(now: Date = Date()) -> CBUUID {
+        let day = Int64(now.timeIntervalSince1970 / 86_400)
+        let raw = HkdfHelper.derive(
+            ikm: Data("privacymesh-ble-daily-v1".utf8),
+            info: "ble-uuid-\(day)",
+            length: 16
+        )
+        var bytes = [UInt8](raw)
+        bytes[6] = (bytes[6] & 0x0f) | 0x40
+        bytes[8] = (bytes[8] & 0x3f) | 0x80
+        let uuid = UUID(uuid: (
+            bytes[0], bytes[1], bytes[2], bytes[3],
+            bytes[4], bytes[5], bytes[6], bytes[7],
+            bytes[8], bytes[9], bytes[10], bytes[11],
+            bytes[12], bytes[13], bytes[14], bytes[15]
+        ))
+        return CBUUID(nsuuid: uuid)
+    }
 }
 
 extension BleBearer: CBPeripheralManagerDelegate {
@@ -134,9 +137,9 @@ extension BleBearer: CBPeripheralManagerDelegate {
         guard peripheral.state == .poweredOn, started else { return }
         let props: CBCharacteristicProperties = [.writeWithoutResponse, .write, .notify]
         let perms: CBAttributePermissions = [.writeable, .readable]
-        let ch = CBMutableCharacteristic(type: Self.packetCharUUID, properties: props, value: nil, permissions: perms)
+        let ch = CBMutableCharacteristic(type: packetCharUUID, properties: props, value: nil, permissions: perms)
         packetCharacteristic = ch
-        let service = CBMutableService(type: Self.serviceUUID, primary: true)
+        let service = CBMutableService(type: Self.coverServiceUUID, primary: true)
         service.characteristics = [ch]
         peripheral.removeAllServices()
         peripheral.add(service)
@@ -144,9 +147,9 @@ extension BleBearer: CBPeripheralManagerDelegate {
 
     func peripheralManager(_ peripheral: CBPeripheralManager, didAdd service: CBService, error: Error?) {
         guard error == nil else { return }
+        // Omit CBAdvertisementDataLocalNameKey — no "PrivacyMesh" local name.
         peripheral.startAdvertising([
-            CBAdvertisementDataServiceUUIDsKey: [Self.serviceUUID],
-            CBAdvertisementDataLocalNameKey: "PrivacyMesh",
+            CBAdvertisementDataServiceUUIDsKey: [Self.coverServiceUUID],
         ])
         advertising = true
     }
@@ -162,7 +165,7 @@ extension BleBearer: CBPeripheralManagerDelegate {
 extension BleBearer: CBCentralManagerDelegate, CBPeripheralDelegate {
     func centralManagerDidUpdateState(_ central: CBCentralManager) {
         guard central.state == .poweredOn, started else { return }
-        central.scanForPeripherals(withServices: [Self.serviceUUID], options: [
+        central.scanForPeripherals(withServices: [Self.coverServiceUUID], options: [
             CBCentralManagerScanOptionAllowDuplicatesKey: false,
         ])
     }
@@ -178,7 +181,7 @@ extension BleBearer: CBCentralManagerDelegate, CBPeripheralDelegate {
     func centralManager(_ central: CBCentralManager, didConnect peripheral: CBPeripheral) {
         let mtu = peripheral.maximumWriteValueLength(for: .withoutResponse)
         writeMtus[peripheral.identifier] = mtu > 0 ? mtu : Self.defaultMtu
-        peripheral.discoverServices([Self.serviceUUID])
+        peripheral.discoverServices([Self.coverServiceUUID])
     }
 
     func centralManager(_ central: CBCentralManager, didDisconnectPeripheral peripheral: CBPeripheral, error: Error?) {
@@ -190,12 +193,12 @@ extension BleBearer: CBCentralManagerDelegate, CBPeripheralDelegate {
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverServices error: Error?) {
-        peripheral.services?.forEach { peripheral.discoverCharacteristics([Self.packetCharUUID], for: $0) }
+        peripheral.services?.forEach { peripheral.discoverCharacteristics([packetCharUUID], for: $0) }
     }
 
     func peripheral(_ peripheral: CBPeripheral, didDiscoverCharacteristicsFor service: CBService, error: Error?) {
         service.characteristics?.forEach { ch in
-            if ch.uuid == Self.packetCharUUID {
+            if ch.uuid == packetCharUUID {
                 writeChars[peripheral.identifier] = ch
                 peripheral.setNotifyValue(true, for: ch)
             }

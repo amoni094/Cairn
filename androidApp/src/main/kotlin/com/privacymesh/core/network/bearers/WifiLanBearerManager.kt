@@ -42,10 +42,10 @@ class WifiLanBearerManager @Inject constructor(
         nsdManager = nsd
         val localGen = stopGen
 
-        val suffix = ByteArray(2).also { SecureRandom().nextBytes(it) }
+        val suffix = ByteArray(4).also { SecureRandom().nextBytes(it) }
             .joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
         val info = NsdServiceInfo().apply {
-            serviceName = "PrivacyMesh-$suffix"
+            serviceName = suffix
             serviceType = SERVICE_TYPE
             port = SERVICE_PORT
         }
@@ -135,7 +135,7 @@ class WifiLanBearerManager @Inject constructor(
 
     private companion object {
         const val TAG = "WifiLan"
-        const val SERVICE_TYPE = "_privacymesh._tcp"
+        const val SERVICE_TYPE = "_mesh._tcp"
         const val SERVICE_PORT = 7788
     }
 }

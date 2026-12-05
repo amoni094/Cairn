@@ -48,6 +48,7 @@ class TcpBearerManager(
     @Volatile private var inbound: ((ByteArray) -> Unit)? = null
     private val lifecycle = Mutex()
     private val peers = java.util.concurrent.ConcurrentHashMap<String, Int>()
+    private val sessionNonce = ByteArray(8).also { java.security.SecureRandom().nextBytes(it) }
 
     override fun attachInbound(handler: (ByteArray) -> Unit) {
         inbound = handler
@@ -99,7 +100,8 @@ class TcpBearerManager(
                     Socket().use { socket ->
                         socket.connect(InetSocketAddress(target, port), CONNECT_TIMEOUT_MS)
                         socket.soTimeout = SO_TIMEOUT_MS
-                        socket.getOutputStream().write(payload)
+                        val framed = SphinxLayer.padOutgoing(payload)
+                        socket.getOutputStream().write(framed)
                         socket.getOutputStream().flush()
                     }
                     anySucceeded = true
@@ -121,7 +123,7 @@ class TcpBearerManager(
                     val buf = ByteArray(MAX_FRAME_BYTES)
                     val n = client.getInputStream().read(buf)
                     if (n > 0) {
-                        inbound?.invoke(buf.copyOf(n))
+                        inbound?.invoke(SphinxLayer.unpadIncoming(buf.copyOf(n)))
                     }
                 }
             } catch (_: SocketTimeoutException) {
@@ -141,9 +143,9 @@ class TcpBearerManager(
                 ms.receive(packet)
                 val peerIp = packet.address.hostAddress
                 if (peerIp != null && peerIp != "127.0.0.1") peers[peerIp] = port
-                if (packet.length == SphinxLayer.WIRE_LEN) continue
+                if (SphinxLayer.extractSphinx(packet.data.copyOf(packet.length)) != null) continue
                 if (packet.length > 0) {
-                    inbound?.invoke(packet.data.copyOf(packet.length))
+                    inbound?.invoke(SphinxLayer.unpadIncoming(packet.data.copyOf(packet.length)))
                 }
             } catch (_: SocketTimeoutException) {
                 // expected — re-check cancellation; announceLoop owns beacons
@@ -156,18 +158,15 @@ class TcpBearerManager(
     private suspend fun announceLoop(ms: MulticastSocket) {
         val job = scope ?: return
         while (job.isActive) {
-            delay(Random.nextLong(5_000, 15_000))
+            delay(Random.nextLong(3_000, 10_001))
             advertise(ms)
         }
     }
 
     private fun advertise(ms: MulticastSocket) {
-        val nonce = ByteArray(8)
-        Random.nextBytes(nonce)
-        val payload = BEACON_PREFIX + nonce
         val packet = DatagramPacket(
-            payload,
-            payload.size,
+            sessionNonce,
+            sessionNonce.size,
             InetAddress.getByName(MDNS_GROUP),
             MDNS_PORT,
         )
@@ -179,10 +178,9 @@ class TcpBearerManager(
         private const val DEFAULT_PORT = 4242
         private const val SO_TIMEOUT_MS = 2_000
         private const val CONNECT_TIMEOUT_MS = 3_000
-        private const val MAX_FRAME_BYTES = 512
+        private const val MAX_FRAME_BYTES = SphinxLayer.MAX_PADDED_FRAME
         private const val MDNS_PORT = 5353
         private const val MDNS_BUF = 512
         private const val MDNS_GROUP = "224.0.0.251"
-        private val BEACON_PREFIX = "privacymesh".toByteArray()
     }
 }

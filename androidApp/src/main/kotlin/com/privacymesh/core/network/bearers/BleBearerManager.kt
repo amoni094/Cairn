@@ -4,16 +4,23 @@ import android.Manifest
 import android.annotation.SuppressLint
 import android.bluetooth.BluetoothManager
 import android.bluetooth.le.ScanCallback
+import android.bluetooth.le.ScanFilter
 import android.bluetooth.le.ScanResult
 import android.bluetooth.le.ScanSettings
 import android.content.Context
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.ParcelUuid
+import android.os.PowerManager
+import com.privacymesh.core.crypto.SphinxLayer
+import com.privacymesh.core.network.BleCoverIdentity
 import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.util.SecureLog
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.random.Random
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -40,10 +47,22 @@ class BleBearerManager @Inject constructor(
     @Volatile
     private var scanning: Boolean = false
 
+    /**
+     * Daily rotating GATT characteristic UUID for a future send path.
+     * Service UUID is the standard Battery Service (0x180F) so advertisements
+     * are deniable. Service UUID rotates daily to prevent passive enumeration.
+     * Peers negotiate using the LXMF announce handshake after connecting.
+     */
+    @Volatile
+    private var dailyCharUuid: String = BleCoverIdentity.dailyCharacteristicUuid()
+
     private val scanCallback = object : ScanCallback() {
         override fun onScanResult(callbackType: Int, result: ScanResult) {
-            val raw = result.scanRecord?.bytes ?: return
-            onPacket?.invoke(raw)
+            deliverScanBytes(result.scanRecord?.bytes)
+        }
+
+        override fun onBatchScanResults(results: MutableList<ScanResult>) {
+            results.forEach { deliverScanBytes(it.scanRecord?.bytes) }
         }
 
         override fun onScanFailed(errorCode: Int) {
@@ -51,6 +70,11 @@ class BleBearerManager @Inject constructor(
             scanning = false
             _isUp.value = false
         }
+    }
+
+    private fun deliverScanBytes(raw: ByteArray?) {
+        if (raw == null) return
+        onPacket?.invoke(SphinxLayer.unpadIncoming(raw))
     }
 
     @SuppressLint("MissingPermission")
@@ -68,6 +92,8 @@ class BleBearerManager @Inject constructor(
             _isUp.value = false
             return
         }
+        delay(Random.nextLong(0L, 5_001L))
+        if (scanning) return
         val scanner = adapter.bluetoothLeScanner
         if (scanner == null) {
             SecureLog.w(TAG, "BluetoothLeScanner unavailable")
@@ -75,17 +101,41 @@ class BleBearerManager @Inject constructor(
             return
         }
         val settings = ScanSettings.Builder()
-            .setScanMode(ScanSettings.SCAN_MODE_LOW_LATENCY)
+            .setScanMode(scanMode())
             .setLegacy(false)
-            .setReportDelay(0)
+            .setReportDelay(REPORT_DELAY_MS)
             .build()
-        runCatching {
-            scanner.startScan(emptyList(), settings, scanCallback)
+        dailyCharUuid = BleCoverIdentity.dailyCharacteristicUuid()
+        val filters = listOf(
+            ScanFilter.Builder()
+                .setServiceUuid(ParcelUuid.fromString(dailyCharUuid))
+                .build(),
+            ScanFilter.Builder()
+                .setServiceUuid(ParcelUuid.fromString(BleCoverIdentity.COVER_SERVICE_UUID))
+                .build(),
+        )
+        val started = runCatching {
+            scanner.startScan(filters, settings, scanCallback)
+            true
+        }.getOrElse { err ->
+            SecureLog.w(TAG, "batched startScan failed; retrying without batch")
+            val immediate = ScanSettings.Builder()
+                .setScanMode(scanMode())
+                .setLegacy(false)
+                .setReportDelay(0)
+                .build()
+            runCatching {
+                scanner.startScan(filters, immediate, scanCallback)
+                true
+            }.onFailure { retryErr ->
+                SecureLog.e(TAG, "startScan failed", retryErr)
+            }.getOrDefault(false)
+        }
+        if (started) {
             scanning = true
             _isUp.value = true
-            SecureLog.d(TAG) { "long-lived BLE scan started" }
-        }.onFailure { err ->
-            SecureLog.e(TAG, "startScan failed", err)
+            SecureLog.d(TAG) { "long-lived BLE scan started cover=${BleCoverIdentity.COVER_SERVICE_SHORT} daily=$dailyCharUuid" }
+        } else {
             scanning = false
             _isUp.value = false
         }
@@ -116,7 +166,14 @@ class BleBearerManager @Inject constructor(
         }
     }
 
+    private fun scanMode(): Int {
+        val pm = context.getSystemService(PowerManager::class.java)
+        val constrained = pm?.isPowerSaveMode == true || pm?.isInteractive == false
+        return if (constrained) ScanSettings.SCAN_MODE_BALANCED else ScanSettings.SCAN_MODE_LOW_LATENCY
+    }
+
     private companion object {
         const val TAG = "BleBearer"
+        const val REPORT_DELAY_MS = 2_000L
     }
 }

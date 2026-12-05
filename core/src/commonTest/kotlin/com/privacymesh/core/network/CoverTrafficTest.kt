@@ -11,6 +11,7 @@ import com.privacymesh.core.routing.LoopProbeTracker
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertNotNull
+import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.test.advanceTimeBy
@@ -28,6 +29,14 @@ class CoverTrafficTest {
         assertNotNull(wire)
         assertEquals(SphinxLayer.WIRE_LEN, wire.size)
         assertEquals(448, wire.size)
+    }
+
+    @Test
+    fun `fewer than 3 distinct mixes skips the tick`() = runTest {
+        val tracker = MixCapableTracker()
+        seedMix(tracker, count = 2)
+        val emitter = CoverTrafficEmitter(tracker, SphinxLayer(), ReticulumBridge())
+        assertNull(emitter.emitOnce())
     }
 
     @Test
@@ -72,16 +81,17 @@ class CoverTrafficTest {
         assertTrue(InboundPacketHandler.isCover(cover))
     }
 
-    private suspend fun seedMix(tracker: MixCapableTracker) {
+    private suspend fun seedMix(tracker: MixCapableTracker, count: Int = 3) {
         val nacl = NaclBridge()
-        val priv = ByteArray(32) { 9 }
-        nacl.clampX25519(priv)
-        val pub = nacl.x25519Base(priv)
-        val mesh = ByteArray(16) { 7 }
         val first = System.currentTimeMillis() - MixCapableTracker.MIN_UPTIME_MS - 1_000
-        tracker.upsert(
-            MixCapablePeer(
-                meshId = mesh.copyOf(),
+        val now = System.currentTimeMillis()
+        repeat(count) { i ->
+            val priv = ByteArray(32) { (9 + i).toByte() }
+            nacl.clampX25519(priv)
+            val pub = nacl.x25519Base(priv)
+            val mesh = ByteArray(16) { (7 + i).toByte() }
+            val peer = MixCapablePeer(
+                meshId = mesh,
                 mixPublicKey = pub,
                 isMixCapable = true,
                 isInternetCapable = false,
@@ -90,21 +100,10 @@ class CoverTrafficTest {
                 signatureValid = true,
                 lastSeenMs = first,
                 inboundBearer = BearerType.WIFI_LAN,
-            ),
-        )
-        tracker.upsert(
-            MixCapablePeer(
-                meshId = mesh.copyOf(),
-                mixPublicKey = pub,
-                isMixCapable = true,
-                isInternetCapable = false,
-                interfaceIsRf = true,
-                isRfBearer = true,
-                signatureValid = true,
-                lastSeenMs = System.currentTimeMillis(),
-                inboundBearer = BearerType.WIFI_LAN,
-            ),
-        )
+            )
+            tracker.upsert(peer)
+            tracker.upsert(peer.copy(lastSeenMs = now, meshId = mesh.copyOf(), mixPublicKey = pub.copyOf()))
+        }
     }
 
     private class EmptyReplayTagDao : ReplayTagDao {

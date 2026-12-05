@@ -25,6 +25,7 @@ import com.privacymesh.core.routing.BearerType
 import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.routing.RoutingProfileState
 import com.privacymesh.core.routing.RoutingTable
+import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
 import io.ktor.client.HttpClient
 import dagger.hilt.android.AndroidEntryPoint
@@ -34,6 +35,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.withTimeoutOrNull
@@ -77,6 +79,7 @@ class MeshDaemon : Service() {
 
     override fun onCreate() {
         super.onCreate()
+        live = this
         ensureChannel()
         startInForeground()
         powerManager = checkNotNull(getSystemService(PowerManager::class.java))
@@ -94,6 +97,9 @@ class MeshDaemon : Service() {
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startInForeground()
+        if (intent?.action == ACTION_ROTATE_IDENTITY) {
+            scope.launch { rotateIdentity() }
+        }
         return START_STICKY
     }
 
@@ -113,6 +119,7 @@ class MeshDaemon : Service() {
     }
 
     override fun onDestroy() {
+        if (live === this) live = null
         if (batterySaverRegistered) {
             runCatching { unregisterReceiver(batterySaverReceiver) }
             batterySaverRegistered = false
@@ -161,9 +168,10 @@ class MeshDaemon : Service() {
                 scope.launch { sendSignedAnnounce() }
                 scope.launch { loopProbeDispatcher.runForever() }
                 val profile = preferences.profile()
-                profileState = profileState.copy(profile = profile)
+                val relay = preferences.meshRelay.first()
+                profileState = profileState.copy(profile = profile, isMixRelay = relay)
                 coverTraffic.updateProfile(profileState)
-                if (profile.usesCoverTraffic) {
+                if (profile.usesCoverTraffic || relay) {
                     scope.launch { coverTraffic.runForever() }
                 }
                 if (profile.rendezvousUrl != null) {
@@ -290,6 +298,18 @@ class MeshDaemon : Service() {
         )
     }
 
+    /**
+     * Identity rotation breaks linkability to past announces but does not unlink
+     * old announces already recorded by passive observers.
+     */
+    suspend fun rotateIdentity(): AppResult<Unit> {
+        val result = keyManager.rotateIdentity()
+        if (result is AppResult.Success) {
+            sendSignedAnnounce()
+        }
+        return result
+    }
+
     private fun notificationManager(): NotificationManager =
         checkNotNull(getSystemService(NotificationManager::class.java))
 
@@ -299,9 +319,20 @@ class MeshDaemon : Service() {
         private const val NOTIF_ID = 7
         private const val MIX_ROTATE_MS = 4L * 3600_000L
         private const val WIPE_TIMEOUT_MS = 2_000L
+        const val ACTION_ROTATE_IDENTITY = "com.privacymesh.action.ROTATE_IDENTITY"
+
+        @Volatile
+        private var live: MeshDaemon? = null
+
+        fun instance(): MeshDaemon? = live
 
         fun start(context: Context) {
             val intent = Intent(context, MeshDaemon::class.java)
+            ContextCompat.startForegroundService(context, intent)
+        }
+
+        fun requestRotateIdentity(context: Context) {
+            val intent = Intent(context, MeshDaemon::class.java).setAction(ACTION_ROTATE_IDENTITY)
             ContextCompat.startForegroundService(context, intent)
         }
     }
