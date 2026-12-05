@@ -2,9 +2,12 @@ package com.privacymesh.core.network
 
 import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.messaging.SphinxEgress
+import com.privacymesh.core.routing.RoutingProfile
+import com.privacymesh.core.routing.RoutingProfileState
 import com.privacymesh.core.util.AppResult
 import com.privacymesh.core.util.SecureLog
 import java.security.SecureRandom
+import java.util.concurrent.atomic.AtomicReference
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.math.ln
@@ -12,12 +15,14 @@ import kotlin.random.Random
 import kotlinx.coroutines.delay
 
 /**
- * Loopix-style cover traffic for [RoutingProfile.MAX_PRIVACY].
+ * Loopix-style cover traffic paced by [RoutingProfileState.effectiveCoverIntervalMs].
  *
  * Emits fixed-size Sphinx dummies on an exponential clock so a global
  * passive adversary cannot distinguish real sends from cover. Inner payload
  * is random with [InboundPacketHandler.COVER_MAGIC_0]/[COVER_MAGIC_1] so the
  * exit hop drops it in [InboundPacketHandler.deliverInner] with no log.
+ *
+ * When [RoutingProfile.coverIntervalMs] is 0 (SOS), the loop skips emit.
  */
 @Singleton
 class CoverTrafficEmitter @Inject constructor(
@@ -26,21 +31,43 @@ class CoverTrafficEmitter @Inject constructor(
     private val reticulum: ReticulumBridge,
 ) {
     private val secureRandom = SecureRandom()
+    private val state = AtomicReference(RoutingProfileState(RoutingProfile.MAX_PRIVACY))
 
     @Volatile
     internal var lastEmitted: ByteArray? = null
 
-    /** Test hook; production uses Exp([MEAN_DELAY_MS]). */
-    internal var delaySampler: () -> Long = { sampleExpDelayMs(MEAN_DELAY_MS) }
+    /** Test hook; production samples Exp([RoutingProfileState.effectiveCoverIntervalMs]). */
+    internal var delaySampler: () -> Long = { sampleFromProfile() }
+
+    /**
+     * Atomically replace the profile used for interval sampling.
+     * Power-save listeners should [RoutingProfileState.copy] `batterySaverMode`.
+     */
+    fun updateProfile(profile: RoutingProfileState) {
+        state.set(profile)
+    }
+
+    fun updateProfile(profile: RoutingProfile, batterySaverMode: Boolean = state.get().batterySaverMode) {
+        state.set(RoutingProfileState(profile, batterySaverMode))
+    }
+
+    internal fun currentState(): RoutingProfileState = state.get()
 
     suspend fun runForever() {
         while (true) {
-            delay(delaySampler().coerceAtLeast(1L))
+            val wait = delaySampler()
+            if (wait <= 0L) {
+                delay(IDLE_POLL_MS)
+                continue
+            }
+            delay(wait.coerceAtLeast(1L))
+            if (state.get().effectiveCoverIntervalMs == 0L) continue
             runCatching { emitOnce() }
         }
     }
 
     internal suspend fun emitOnce(): ByteArray? {
+        if (state.get().effectiveCoverIntervalMs == 0L) return null
         val mixes = tracker.mixSet()
         if (mixes.isEmpty()) return null
         val chosen = if (mixes.size >= SphinxLayer.HOPS) {
@@ -72,9 +99,16 @@ class CoverTrafficEmitter @Inject constructor(
         return wire
     }
 
+    private fun sampleFromProfile(): Long {
+        val mean = state.get().effectiveCoverIntervalMs
+        if (mean == 0L) return 0L
+        return sampleExpDelayMs(mean.toDouble())
+    }
+
     companion object {
         const val TAG = "CoverTraffic"
         const val MEAN_DELAY_MS = 5000.0
+        const val IDLE_POLL_MS = 1_000L
 
         /** Exp(mean) sample: `-ln(U) * mean`. */
         internal fun sampleExpDelayMs(meanMs: Double, rng: Random = Random.Default): Long {

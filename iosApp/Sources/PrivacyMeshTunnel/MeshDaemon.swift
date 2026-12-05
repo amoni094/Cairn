@@ -26,6 +26,11 @@ final class MeshDaemon {
     private(set) var x25519Private = Data()
     private var signingKey: Curve25519.Signing.PrivateKey?
     private var running = false
+    var batterySaverMode: Bool = false {
+        didSet {
+            if running, let t = coverTimer { scheduleCover(t) }
+        }
+    }
     private var coverTimer: DispatchSourceTimer?
     private var probeTimer: DispatchSourceTimer?
     private let queue = DispatchQueue(label: "com.privacymesh.daemon", qos: .utility)
@@ -204,14 +209,19 @@ final class MeshDaemon {
     }
 
     private func scheduleCover(_ timer: DispatchSourceTimer) {
+        let meanMs = Double(profile.effectiveCoverIntervalMs(batterySaverMode: batterySaverMode))
+        if meanMs <= 0 {
+            timer.schedule(deadline: .now() + 1)
+            return
+        }
         var u = Double.random(in: 0..<1)
         while u <= 0 { u = Double.random(in: 0..<1) }
-        let delay = max(0.001, -log(u) * 5.0)
+        let delay = max(0.001, -log(u) * (meanMs / 1000.0))
         timer.schedule(deadline: .now() + delay)
     }
 
     private func emitCover() {
-        guard running, profile.usesCoverTraffic else { return }
+        guard running, profile.coverIntervalMs > 0 else { return }
         let mixes = tracker.mixSet()
         guard !mixes.isEmpty else { return }
         let chosen = PathSelector.select(mixes: mixes, profile: profile) ?? []

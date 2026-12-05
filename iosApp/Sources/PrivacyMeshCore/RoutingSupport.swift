@@ -20,7 +20,19 @@ enum RoutingProfile: String, CaseIterable, Identifiable {
     }
 
     var usesSphinx: Bool { self == .maxPrivacy }
-    var usesCoverTraffic: Bool { self == .maxPrivacy }
+    /// Mean Poisson interval for cover traffic in ms. 0 = no cover (SOS).
+    var coverIntervalMs: Int {
+        switch self {
+        case .sos: return 0
+        case .internetDownRelay: return 10_000
+        case .balanced: return 5_000
+        case .maxPrivacy: return 2_000
+        }
+    }
+    var usesCoverTraffic: Bool { coverIntervalMs > 0 }
+    func effectiveCoverIntervalMs(batterySaverMode: Bool) -> Int {
+        batterySaverMode ? coverIntervalMs * 2 : coverIntervalMs
+    }
     var mixHops: Int? { self == .maxPrivacy ? 3 : nil }
     var loopixMu: Double { self == .maxPrivacy ? 0.2 : 0.0 }
 
@@ -129,12 +141,21 @@ final class MixCapableTracker {
 }
 
 enum PathSelector {
+    /// Peers above this loop-probe fail rate are excluded from selection.
+    static let maxLoopFailRate = 0.8
+
     /// MAX_PRIVACY requires 3 distinct mix nodes. If unavailable, frames are dropped rather than leaked in cleartext.
-    static func select(mixes: [PeerInfo], profile: RoutingProfile, count: Int = SphinxLayer.hops) -> [PeerInfo]? {
+    static func select(
+        mixes: [PeerInfo],
+        profile: RoutingProfile,
+        count: Int = SphinxLayer.hops,
+        failRate: ((Data) -> Double)? = nil
+    ) -> [PeerInfo]? {
         var seen = Set<Data>()
         var unique: [PeerInfo] = []
         unique.reserveCapacity(mixes.count)
         for peer in mixes where seen.insert(peer.meshId).inserted {
+            if let failRate, failRate(peer.meshId) > maxLoopFailRate { continue }
             unique.append(peer)
         }
         let shuffled = unique.shuffled()

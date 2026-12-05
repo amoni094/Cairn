@@ -8,6 +8,7 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
     private let log = OSLog(subsystem: "com.privacymesh.ios.tunnel", category: "tun")
     private var daemon: MeshDaemon?
     private var reading = false
+    private var powerObserver: NSObjectProtocol?
 
     override func startTunnel(options: [String: NSObject]?, completionHandler: @escaping (Error?) -> Void) {
         let profile = Self.profile(from: options)
@@ -33,8 +34,16 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
                 let pkt = NEPacket(data: ipv4, protocolFamily: sa_family_t(AF_INET))
                 self?.packetFlow.writePacketObjects([pkt])
             }
+            daemon.batterySaverMode = ProcessInfo.processInfo.isLowPowerModeEnabled
             daemon.start(profile: profile)
             self.daemon = daemon
+            self.powerObserver = NotificationCenter.default.addObserver(
+                forName: ProcessInfo.powerStateDidChangeNotification,
+                object: nil,
+                queue: nil
+            ) { [weak self] _ in
+                self?.daemon?.batterySaverMode = ProcessInfo.processInfo.isLowPowerModeEnabled
+            }
             self.reading = true
             self.readLoop()
             completionHandler(nil)
@@ -43,6 +52,10 @@ final class PacketTunnelProvider: NEPacketTunnelProvider {
 
     override func stopTunnel(with reason: NEProviderStopReason, completionHandler: @escaping () -> Void) {
         reading = false
+        if let powerObserver {
+            NotificationCenter.default.removeObserver(powerObserver)
+            self.powerObserver = nil
+        }
         daemon?.stop()
         daemon = nil
         completionHandler()

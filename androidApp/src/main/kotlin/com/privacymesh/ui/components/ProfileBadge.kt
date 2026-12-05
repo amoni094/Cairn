@@ -21,6 +21,7 @@ fun ProfileBadge(profile: RoutingProfile, modifier: Modifier = Modifier) {
         RoutingProfile.MAX_PRIVACY -> MeshPrimary
         RoutingProfile.BALANCED -> MeshOk
         RoutingProfile.INTERNET_DOWN_RELAY -> MeshWarn
+        RoutingProfile.SOS -> MeshWarn
     }
     Text(
         text = profile.displayName.uppercase(),
