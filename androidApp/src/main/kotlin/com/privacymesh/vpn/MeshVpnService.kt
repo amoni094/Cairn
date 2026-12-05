@@ -12,8 +12,10 @@ import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import androidx.core.content.ContextCompat
 import com.privacymesh.R
+import com.privacymesh.core.crypto.SphinxLayer
 import com.privacymesh.core.network.BearerManager
 import com.privacymesh.core.network.MeshPreferences
+import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.routing.PathSelector
 import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
@@ -45,6 +47,8 @@ class MeshVpnService : VpnService() {
     @Inject lateinit var bearers: BearerManager
     @Inject lateinit var preferences: MeshPreferences
     @Inject lateinit var pathSelector: PathSelector
+    @Inject lateinit var sphinx: SphinxLayer
+    @Inject lateinit var tracker: MixCapableTracker
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val engine by lazy { MeshTunnelEngine(scope, preferences.cachedProfile) }
@@ -132,18 +136,10 @@ class MeshVpnService : VpnService() {
         }
         engine.onFrameReady = { frame ->
             if (engine.routingProfile == RoutingProfile.MAX_PRIVACY) {
-                when (
-                    val result = pathSelector.select(
-                        profile = RoutingProfile.MAX_PRIVACY,
-                        candidates = emptyList(),
-                    )
-                ) {
-                    is AppResult.Failure -> bearers.sendOnAll(ByteArray(16), frame)
-                    is AppResult.Success ->
-                        bearers.sendOnAll(result.value.hops[0].peer.meshId, frame)
-                }
+                sphinxWrapAndSend(frame)
             } else {
-                bearers.sendOnAll(ByteArray(16), frame)
+                // BALANCED / INTERNET_DOWN_RELAY: best-effort direct send, no Sphinx
+                bearers.sendOnAll(ByteArray(SphinxLayer.DEST_LEN), frame)
             }
         }
         try {
@@ -153,6 +149,67 @@ class MeshVpnService : VpnService() {
             engine.tunWriter = null
             runCatching { input.close() }
             runCatching { output.close() }
+        }
+    }
+
+    private suspend fun sphinxWrapAndSend(frame: ByteArray) {
+        // Build candidates from live mix tracker — same logic as DraftQueue.sendMaxPrivacy
+        val peers = tracker.mixSet()
+        if (peers.isEmpty()) {
+            SecureLog.w(TAG, "MAX_PRIVACY: no mix peers; dropping frame")
+            return // NEVER send plaintext on MAX_PRIVACY
+        }
+        val candidates = peers.map { peer ->
+            val idHex = peer.meshId.joinToString("") { b -> "%02x".format(b) }
+            PathSelector.CandidateHop(
+                peer = peer,
+                inboundBearer = peer.inboundBearer,
+                estimatedRttMs = 50L,
+                loopFailRate = 0.0,
+                geographicRegion = peer.jurisdiction ?: "UN",
+                rfNeighbourhood = peer.rfNeighbourhood ?: idHex,
+                inviteLineage = idHex,
+            )
+        }
+        val path = pathSelector.select(
+            profile = RoutingProfile.MAX_PRIVACY,
+            candidates = candidates,
+        )
+        if (path is AppResult.Failure) {
+            SecureLog.w(TAG, "MAX_PRIVACY: path selection failed; dropping frame: ${path.message}")
+            return // NEVER send plaintext on MAX_PRIVACY
+        }
+        val selectedHops = (path as AppResult.Success).value.hops
+        // Coerce to exactly SphinxLayer.HOPS; fewer hops = drop frame
+        val mapped = selectedHops.map { hop ->
+            SphinxLayer.MixHop(
+                publicKey = hop.peer.mixPublicKey,
+                destinationHash = hop.peer.meshId.copyOf(SphinxLayer.DEST_LEN),
+                delayBucket = 0,
+            )
+        }
+        val hops = when {
+            mapped.size > SphinxLayer.HOPS -> mapped.take(SphinxLayer.HOPS)
+            mapped.size < SphinxLayer.HOPS -> {
+                SecureLog.w(TAG, "MAX_PRIVACY: insufficient hops ${mapped.size}; dropping frame")
+                return
+            }
+            else -> mapped
+        }
+        // Chunk frame into SphinxLayer.PAYLOAD_LEN slices and send each as a separate packet
+        val slices = frame.toList().chunked(SphinxLayer.PAYLOAD_LEN).map { it.toByteArray() }
+        for (slice in slices) {
+            when (val pkt = sphinx.wrap(hops, slice)) {
+                is AppResult.Success -> {
+                    val wire = sphinx.encode(pkt.value)
+                    bearers.sendOnAll(hops.first().destinationHash, wire)
+                }
+                is AppResult.Failure -> {
+                    SecureLog.w(TAG, "MAX_PRIVACY: sphinx.wrap failed; dropping slice: ${pkt.message}")
+                    // Drop remaining slices too — partial delivery is useless
+                    return
+                }
+            }
         }
     }
 

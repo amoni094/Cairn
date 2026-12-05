@@ -10,9 +10,14 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.window.Window
+import com.privacymesh.core.crypto.SphinxLayer
+import com.privacymesh.core.network.BearerManager
+import com.privacymesh.core.network.MixCapableTracker
 import com.privacymesh.core.routing.PathSelector
 import com.privacymesh.core.routing.RouteProposal
+import com.privacymesh.core.routing.RoutingProfile
 import com.privacymesh.core.util.AppResult
+import com.privacymesh.core.util.SecureLog
 import com.privacymesh.desktop.daemon.DesktopDaemon
 import com.privacymesh.desktop.tun.DesktopTunnelManager
 import com.privacymesh.tunnel.MeshTunnelEngine
@@ -32,6 +37,8 @@ fun App(onClose: () -> Unit) {
     val tunnelManager = remember { koin.get<DesktopTunnelManager>() }
     val pathSelector = remember { koin.get<PathSelector>() }
     val daemon = remember { koin.get<DesktopDaemon>() }
+    val sphinx = remember { koin.get<SphinxLayer>() }
+    val tracker = remember { koin.get<MixCapableTracker>() }
     val scope = rememberCoroutineScope()
     var screen by remember { mutableStateOf<DesktopScreen>(DesktopScreen.Tunnel) }
     var pendingProposal by remember { mutableStateOf<RouteProposal?>(null) }
@@ -42,8 +49,11 @@ fun App(onClose: () -> Unit) {
         tunnelManager.onTunPacket = { raw -> meshEngine.ingestFromTun(raw) }
         meshEngine.tunWriter = TunWriter { pkt -> tunnelManager.writeMeshPacket(pkt) }
         meshEngine.onFrameReady = { frame ->
-            scope.launch {
-                daemon.bearers.sendOnAll(ByteArray(16), frame)
+            if (meshEngine.routingProfile == RoutingProfile.MAX_PRIVACY) {
+                sphinxWrapAndSend(frame, sphinx, tracker, pathSelector, daemon.bearers)
+            } else {
+                // BALANCED / INTERNET_DOWN_RELAY: best-effort direct send, no Sphinx
+                daemon.bearers.sendOnAll(ByteArray(SphinxLayer.DEST_LEN), frame)
             }
         }
         tunnelStatus = TunnelStatus.STARTING
@@ -113,6 +123,71 @@ fun App(onClose: () -> Unit) {
                         pendingProposal = null
                     },
                 )
+            }
+        }
+    }
+}
+
+private const val TAG = "DesktopApp"
+
+private suspend fun sphinxWrapAndSend(
+    frame: ByteArray,
+    sphinx: SphinxLayer,
+    tracker: MixCapableTracker,
+    pathSelector: PathSelector,
+    bearers: BearerManager,
+) {
+    val peers = tracker.mixSet()
+    if (peers.isEmpty()) {
+        SecureLog.w(TAG, "MAX_PRIVACY: no mix peers; dropping frame")
+        return
+    }
+    val candidates = peers.map { peer ->
+        val idHex = peer.meshId.joinToString("") { b -> "%02x".format(b) }
+        PathSelector.CandidateHop(
+            peer = peer,
+            inboundBearer = peer.inboundBearer,
+            estimatedRttMs = 50L,
+            loopFailRate = 0.0,
+            geographicRegion = peer.jurisdiction ?: "UN",
+            rfNeighbourhood = peer.rfNeighbourhood ?: idHex,
+            inviteLineage = idHex,
+        )
+    }
+    val path = pathSelector.select(
+        profile = RoutingProfile.MAX_PRIVACY,
+        candidates = candidates,
+    )
+    if (path is AppResult.Failure) {
+        SecureLog.w(TAG, "MAX_PRIVACY: path selection failed; dropping frame: ${path.message}")
+        return
+    }
+    val selectedHops = (path as AppResult.Success).value.hops
+    val mapped = selectedHops.map { hop ->
+        SphinxLayer.MixHop(
+            publicKey = hop.peer.mixPublicKey,
+            destinationHash = hop.peer.meshId.copyOf(SphinxLayer.DEST_LEN),
+            delayBucket = 0,
+        )
+    }
+    val hops = when {
+        mapped.size > SphinxLayer.HOPS -> mapped.take(SphinxLayer.HOPS)
+        mapped.size < SphinxLayer.HOPS -> {
+            SecureLog.w(TAG, "MAX_PRIVACY: insufficient hops ${mapped.size}; dropping frame")
+            return
+        }
+        else -> mapped
+    }
+    val slices = frame.toList().chunked(SphinxLayer.PAYLOAD_LEN).map { it.toByteArray() }
+    for (slice in slices) {
+        when (val pkt = sphinx.wrap(hops, slice)) {
+            is AppResult.Success -> {
+                val wire = sphinx.encode(pkt.value)
+                bearers.sendOnAll(hops.first().destinationHash, wire)
+            }
+            is AppResult.Failure -> {
+                SecureLog.w(TAG, "MAX_PRIVACY: sphinx.wrap failed; dropping slice: ${pkt.message}")
+                return
             }
         }
     }
