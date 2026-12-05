@@ -135,7 +135,11 @@ class InboundPacketHandler(
      */
     private suspend fun deliverInner(payload: ByteArray) {
         if (LoopProbeDispatcher.isProbe(payload)) {
-            LoopProbeDispatcher.recordAck(loopProbes, payload)
+            val nonceEnd = LoopProbeDispatcher.NONCE_OFFSET + LoopProbeDispatcher.NONCE_LEN
+            if (payload.size < nonceEnd) return
+            val nonce = payload.copyOfRange(LoopProbeDispatcher.NONCE_OFFSET, nonceEnd)
+            if (!loopProbes.hasPendingNonce(nonce)) return
+            loopProbes.recordAck(payload)
             return
         }
         if (payload.size >= TUNNEL_FRAME_MAGIC_LEN &&
