@@ -13,8 +13,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * SQLCipher-backed replay tags with an in-memory Bloom for the fast path.
- * Persistent across process restarts. When the store nears [MAX_REPLAY_TAGS],
- * oldest tags are evicted instead of fail-closing all inbound.
+ * Persistent across process restarts. When the store reaches [evictThreshold],
+ * new tags are refused (fail-closed) so oldest tags cannot be reused for replay.
  */
 @Singleton
 class ReplayCache(
@@ -35,7 +35,7 @@ class ReplayCache(
     suspend fun warmup() = withContext(Dispatchers.IO) {
         mutex.withLock {
             rebuildBloom()
-            evictIfNeeded()
+            failClosedIfFull()
         }
     }
 
@@ -47,20 +47,25 @@ class ReplayCache(
         }
     }
 
-    /** Persist [tag] for [epoch] and set Bloom bits. */
+    /** Persist [tag] for [epoch] and set Bloom bits. No-op when the cache is full. */
     suspend fun remember(tag: ByteArray, epoch: Long) = withContext(Dispatchers.IO) {
         mutex.withLock {
             record(tag, epoch)
         }
     }
 
-    /** True if [tag] was already recorded in any epoch. Records it otherwise. Atomic under [mutex]. */
+    /**
+     * True if peel must drop: [tag] was already recorded, or the cache is full
+     * and cannot accept a new tag. False only when [tag] was newly stored.
+     */
     suspend fun checkAndRemember(tag: ByteArray, epoch: Long): Boolean = withContext(Dispatchers.IO) {
         mutex.withLock {
             if (bloomMaybe(tag) && dao.count(tag) > 0) {
                 return@withLock true
             }
-            record(tag, epoch)
+            if (!record(tag, epoch)) {
+                return@withLock true
+            }
             false
         }
     }
@@ -75,7 +80,9 @@ class ReplayCache(
         }
     }
 
-    private suspend fun record(tag: ByteArray, epoch: Long) {
+    /** @return false if [tag] was not stored (full or ignored duplicate). */
+    private suspend fun record(tag: ByteArray, epoch: Long): Boolean {
+        if (failClosedIfFull()) return false
         bloomInsert(tag)
         val result = dao.insert(
             ReplayTagEntity(
@@ -87,18 +94,17 @@ class ReplayCache(
         // Room IGNORE → -1; JDBC INSERT OR IGNORE → 0 when the row already exists.
         if (result > 0L) {
             tagCount += 1
-            evictIfNeeded()
+            failClosedIfFull()
+            return true
         }
+        return false
     }
 
-    private suspend fun evictIfNeeded() {
-        if (tagCount < evictThreshold) return
-        val keep = (maxTags / 2).coerceAtLeast(1)
-        val drop = (tagCount - keep).coerceAtLeast(0)
-        if (drop <= 0) return
-        dao.deleteOldest(drop)
-        rebuildBloom()
-        SecureLog.w(TAG, "evicted oldest replay tags; remaining=$tagCount")
+    /** True when the cache must refuse new tags. Never evicts — eviction re-enables replays. */
+    private fun failClosedIfFull(): Boolean {
+        if (tagCount < evictThreshold && tagCount < maxTags) return false
+        SecureLog.w(TAG, "replay cache full (count=$tagCount); refusing new tags")
+        return true
     }
 
     private suspend fun rebuildBloom() {

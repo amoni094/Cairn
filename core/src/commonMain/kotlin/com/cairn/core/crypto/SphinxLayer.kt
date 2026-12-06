@@ -83,6 +83,9 @@ class SphinxLayer @Inject constructor(
         if (hops.any { Curve25519.isLowOrder(it.publicKey) }) {
             return AppResult.Failure("Mix public key failed low-order check")
         }
+        if (!nacl.isAvailable && !nacl.allowFallback) {
+            return AppResult.Failure("libsodium required for Sphinx wrap; software X25519 fallback disabled")
+        }
         val payload = when (val padded = padPayload(innerPayload)) {
             is AppResult.Failure -> return padded
             is AppResult.Success -> padded.value

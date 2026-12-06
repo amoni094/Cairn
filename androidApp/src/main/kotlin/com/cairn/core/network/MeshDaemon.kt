@@ -230,8 +230,7 @@ class MeshDaemon : Service() {
             val payload = announces.buildV3(seed, mixPk, day)
             bearers.sendOnAll(ByteArray(16), payload)
             if (preferences.internetRelay.first()) {
-                val relayPk = keyManager.identityX25519Public().getOrNull() ?: mixPk
-                bearers.sendOnAll(ByteArray(16), announces.buildV3ExitAdvert(seed, relayPk, day))
+                bearers.sendOnAll(ByteArray(16), announces.buildV3ExitAdvert(seed, mixPk, day))
             }
         } finally {
             seed.wipe()

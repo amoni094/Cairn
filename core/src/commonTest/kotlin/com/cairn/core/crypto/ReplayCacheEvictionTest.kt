@@ -7,22 +7,21 @@ import kotlin.test.assertTrue
 
 class ReplayCacheEvictionTest {
     @Test
-    fun `oldest tags are evicted instead of fail-closing inbound`() = runTest {
+    fun `full cache fail-closes instead of evicting oldest tags`() = runTest {
         val cache = ReplayCache(FakeReplayTagDao(), maxTags = 10, evictThreshold = 8)
         cache.warmup()
         val tags = (0 until 8).map { i -> ByteArray(32) { i.toByte() } }
         tags.forEachIndexed { i, tag ->
             assertFalse(cache.checkAndRemember(tag, epoch = 1L), "insert $i should be new")
         }
-        // After 8 inserts, drop to keep=5. Oldest 3 gone; newest remain.
-        assertFalse(cache.seen(tags[0], 1L))
-        assertFalse(cache.seen(tags[1], 1L))
-        assertFalse(cache.seen(tags[2], 1L))
-        assertTrue(cache.seen(tags[7], 1L))
-        assertTrue(cache.seen(tags[5], 1L))
+        tags.forEachIndexed { i, tag ->
+            assertTrue(cache.seen(tag, 1L), "oldest tag $i must remain after cache is full")
+        }
         val extra = ByteArray(32) { 99 }
-        assertFalse(cache.checkAndRemember(extra, 1L))
-        assertTrue(cache.seen(extra, 1L))
+        assertTrue(cache.checkAndRemember(extra, 1L), "new tag must be refused when full")
+        assertFalse(cache.seen(extra, 1L), "refused tag must not be stored")
+        assertTrue(cache.seen(tags[0], 1L))
+        assertTrue(cache.seen(tags[7], 1L))
     }
 
     @Test

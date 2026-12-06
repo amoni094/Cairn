@@ -122,12 +122,15 @@ class NaclBridge @Inject constructor() {
         return Curve25519.sharedSecret(priv, peer)
     }
 
-    /** X25519 base-point multiply; software fallback if libsodium is missing. */
+    /** X25519 base-point multiply; software fallback only when [allowFallback] is true. */
     fun x25519Base(priv: ByteArray): ByteArray {
         val n = native
         if (n != null) {
             val q = ByteArray(32)
             if (n.crypto_scalarmult_curve25519_base(q, priv) == 0) return q
+        }
+        if (!allowFallback) {
+            error("libsodium is required for X25519; software fallback is disabled")
         }
         stub("x25519Base")
         return Curve25519.publicFromPrivate(priv)
