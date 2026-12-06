@@ -84,9 +84,13 @@ class VpnViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             pathSelector.routeProposalFlow.collect { proposal ->
-                // TODO: wire a real approval UI when requireRouteApproval=true
-                // Auto-approve so select() cannot hang if the UI never collects.
-                proposal.approval.complete(true)
+                // TODO: wire a real approval UI before enabling requireRouteApproval.
+                val requireApproval = preferences.advancedRoutingConfig().requireRouteApproval
+                if (requireApproval) {
+                    proposal.approval.complete(false)
+                } else {
+                    proposal.approval.complete(true)
+                }
             }
         }
         // Auto-connect on first launch. Subsequent launches restore service state from VpnStateStore.

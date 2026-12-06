@@ -34,13 +34,13 @@ fun interface MeshLocalDelivery {
  * → [ReplayCache.checkAndRemember] on success (losers of the race drop) → forward.
  *
  * After peel: dest == self delivers inner locally (TUN frames, LXMF, or loop-probe ACKs).
+ * [deliverInner] is only reached after a successful Sphinx peel with dest==self —
+ * magic bytes (0xC0DE) are a type discriminator, not authentication.
  * [SphinxLayer.PeeledHop.isExit] (dest-MAC match) is the exit mix and forwards the
  * inner plaintext (TUN/LXMF), never a re-encoded Sphinx packet. Relays forward the onion.
  *
- * Exit-mix delivery is a [SphinxLayer.PAYLOAD_LEN]-byte inner, not a
- * [SphinxLayer.WIRE_LEN]-byte onion. Relays forward encode(peeled.packet),
- * which includes the next hop's payload tag at INNER_LEN. [handle] demuxes
- * non-[SphinxLayer.WIRE_LEN] buffers as forwarded inner before [SphinxLayer.decode].
+ * Non-Sphinx inbound is dropped. Relays forward encode(peeled.packet),
+ * which includes the next hop's payload tag at INNER_LEN.
  *
  * Peel DH uses [NaclBridge.curve25519DH] inside [SphinxLayer] when libsodium is loaded.
  */
@@ -87,11 +87,7 @@ class InboundPacketHandler(
     }
 
     suspend fun handle(raw: ByteArray) {
-        val onion = SphinxLayer.extractSphinx(raw)
-        if (onion == null) {
-            deliverInner(raw)
-            return
-        }
+        val onion = SphinxLayer.extractSphinx(raw) ?: return
         val packet = sphinx.decode(onion) ?: return
         val priv = when (val r = keys.mixX25519Private()) {
             is AppResult.Success -> r.value
@@ -180,23 +176,8 @@ class InboundPacketHandler(
         fun isCover(payload: ByteArray): Boolean =
             payload.size >= 2 && payload[0] == COVER_MAGIC_0 && payload[1] == COVER_MAGIC_1
 
-        /** True for Sphinx wire or a forwarded inner that [handle] can ingest. */
-        fun isOnionOrInner(raw: ByteArray): Boolean {
-            if (SphinxLayer.extractSphinx(raw) != null) return true
-            if (raw.size == SphinxLayer.PAYLOAD_LEN) return true
-            if (isCover(raw)) return true
-            if (raw.size >= TUNNEL_FRAME_MAGIC_LEN &&
-                raw[0] == TUNNEL_FRAME_MAGIC_0 &&
-                raw[1] == TUNNEL_FRAME_MAGIC_1
-            ) {
-                return true
-            }
-            if (raw.isNotEmpty() &&
-                (raw[0] == LxmfSealedEnvelope.VERSION_V1 || raw[0] == LxmfSealedEnvelope.VERSION_V2)
-            ) {
-                return true
-            }
-            return false
-        }
+        /** True only for Sphinx wire (bare or padded). Magic/LXMF are not auth. */
+        fun isOnionOrInner(raw: ByteArray): Boolean =
+            SphinxLayer.extractSphinx(raw) != null
     }
 }

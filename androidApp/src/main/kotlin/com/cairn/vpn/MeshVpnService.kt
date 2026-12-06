@@ -70,17 +70,16 @@ class MeshVpnService : VpnService() {
         super.onCreate()
         ensureChannel()
         startInForeground()
-        // Auto-approve until a UI dialog exists. Without this collector every
-        // MAX_PRIVACY frame stalls approvalTimeoutMs then drops.
-        // TODO: wire a real approval UI when requireRouteApproval=true
+        // Without this collector every MAX_PRIVACY frame stalls approvalTimeoutMs then drops.
+        // TODO: wire a real approval UI before enabling requireRouteApproval.
         scope.launch {
             pathSelector.routeProposalFlow.collect { proposal ->
                 val requireApproval = preferences.advancedRoutingConfig().requireRouteApproval
                 if (!requireApproval) {
                     proposal.approval.complete(true)
                 } else {
-                    SecureLog.w(TAG, "requireRouteApproval=true but no UI wired; auto-approving")
-                    proposal.approval.complete(true)
+                    SecureLog.w(TAG, "requireRouteApproval=true but no UI wired; failing closed")
+                    proposal.approval.complete(false)
                 }
             }
         }
@@ -156,7 +155,9 @@ class MeshVpnService : VpnService() {
     private suspend fun buildTun(): ParcelFileDescriptor? {
         val builder = Builder()
             .addAddress(TUN_ADDRESS, TUN_PREFIX_LEN)
+            .addAddress(TUN_ADDRESS_V6, TUN_PREFIX_LEN_V6)
             .addRoute(ROUTE_ALL, ROUTE_ALL_PREFIX)
+            .addRoute(ROUTE_ALL_V6, ROUTE_ALL_PREFIX)
             .addDnsServer(DNS_ADDRESS)
             .setMtu(
                 if (preferences.cachedProfile == RoutingProfile.MAX_PRIVACY) {
@@ -206,7 +207,9 @@ class MeshVpnService : VpnService() {
                     loopProbes = loopProbes,
                 )
             } else {
-                bearers.sendOnAll(ByteArray(SphinxLayer.DEST_LEN), frame)
+                // Never send raw TUN IPv4 over bearers. Profiles that cannot
+                // Sphinx-wrap drop the frame rather than leak plaintext.
+                SecureLog.w(TAG, "dropping TUN frame: profile cannot Sphinx-wrap")
             }
         }
     }
@@ -309,7 +312,10 @@ class MeshVpnService : VpnService() {
         private const val NOTIF_ID = 13
         private const val TUN_ADDRESS = "10.13.37.2"
         private const val TUN_PREFIX_LEN = 24
+        private const val TUN_ADDRESS_V6 = "fd00:13:37::2"
+        private const val TUN_PREFIX_LEN_V6 = 64
         private const val ROUTE_ALL = "0.0.0.0"
+        private const val ROUTE_ALL_V6 = "::"
         private const val ROUTE_ALL_PREFIX = 0
         private const val DNS_ADDRESS = "10.13.37.1"
         private val DNS_IPV4 = byteArrayOf(10, 13, 37, 1)

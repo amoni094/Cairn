@@ -309,6 +309,8 @@ class AnnounceHandler @Inject constructor(
     }
 
     private fun parse(raw: ByteArray, bearer: BearerType): MixCapablePeer? {
+        // v1 carries long-term identity keys on the wire. Drop on receive.
+        if (!allowV1ParseForTests) return null
         if (raw.size < MIN_SIGNED_LEN) return null
         val signature = raw.copyOfRange(raw.size - SIG_LEN, raw.size)
         val body = raw.size - SIG_LEN
@@ -409,6 +411,11 @@ class AnnounceHandler @Inject constructor(
         const val V3_EXIT_LEN = 135
         const val V3_VERSION: Byte = 0x03
         const val V3_EXIT_VERSION: Byte = 0x13
+        /**
+         * Test-only: allow the v1 identity-key parser. Production must stay false.
+         */
+        @Volatile
+        var allowV1ParseForTests: Boolean = false
 
         fun epochDay(): Int = (System.currentTimeMillis() / 86_400_000L).toInt()
 
