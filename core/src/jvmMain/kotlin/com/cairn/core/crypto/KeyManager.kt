@@ -20,8 +20,8 @@ import kotlin.io.path.exists
  *
  * The PKCS12 password is a 32-byte random secret stored in the OS keychain
  * (macOS Keychain, Linux libsecret, Windows Credential Manager). If the
- * keychain is unavailable, the secret is written to
- * `~/.config/cairn/master.key` (0600) and a warning is logged.
+ * keychain is unavailable, KeyManager logs an error and throws rather than
+ * writing an unprotected `master.key`.
  */
 actual class KeyManager actual constructor(
     private val nacl: NaclBridge,
@@ -65,6 +65,7 @@ actual class KeyManager actual constructor(
             )
         } catch (_: UnsupportedOperationException) {
             file.createNewFile()
+            applyWindowsOwnerAcl(file)
         } catch (_: java.nio.file.FileAlreadyExistsException) {
             // raced; restrict below
         }
@@ -81,8 +82,25 @@ actual class KeyManager actual constructor(
                 )
             }
         } catch (_: UnsupportedOperationException) {
-            // Windows: POSIX bits unavailable. NTFS ACLs not applied in Phase 1.
+            applyWindowsOwnerAcl(file)
+        }
+    }
+
+    private fun applyWindowsOwnerAcl(file: File) {
+        val os = System.getProperty("os.name").orEmpty()
+        if (!os.contains("win", ignoreCase = true)) {
             SecureLog.w(TAG, "could not set 0600 on keystore (non-POSIX FS)")
+            return
+        }
+        try {
+            val code = Runtime.getRuntime().exec(
+                arrayOf("icacls", file.absolutePath, "/inheritance:r", "/grant:r", "OWNER:F"),
+            ).waitFor()
+            if (code != 0) {
+                SecureLog.w(TAG, "icacls failed for key material file")
+            }
+        } catch (_: Throwable) {
+            SecureLog.w(TAG, "icacls failed for key material file")
         }
     }
 
@@ -110,7 +128,8 @@ actual class KeyManager actual constructor(
                 if (OsKeychain.set(keychainSlot(), fromFile)) {
                     deleteMasterFileIfPresent()
                 } else {
-                    SecureLog.w(TAG, "OS keychain unavailable; keeping 0600 master.key fallback")
+                    fromFile.wipe()
+                    refuseUnprotectedMaster()
                 }
                 cachedMaster = fromFile.copyOf()
                 return fromFile
@@ -120,15 +139,18 @@ actual class KeyManager actual constructor(
         val generated = ByteArray(MASTER_BYTES)
         SecureRandom().nextBytes(generated)
         if (!OsKeychain.set(keychainSlot(), generated)) {
-            SecureLog.w(TAG, "OS keychain unavailable; using 0600 master.key fallback")
-            createOwnerOnlyFile(masterFile)
-            masterFile.writeBytes(generated)
-            restrictOwnerOnly(masterFile)
+            generated.wipe()
+            refuseUnprotectedMaster()
         } else {
             deleteMasterFileIfPresent()
         }
         cachedMaster = generated.copyOf()
         return generated
+    }
+
+    private fun refuseUnprotectedMaster(): Nothing {
+        SecureLog.e(TAG, "OS keychain unavailable; refusing unprotected master.key")
+        error("OS keychain unavailable; refusing unprotected master.key")
     }
 
     private fun deleteMasterFileIfPresent() {

@@ -14,7 +14,11 @@ import io.ktor.server.response.respond
 import io.ktor.server.routing.get
 import io.ktor.server.routing.post
 import io.ktor.server.routing.routing
+import java.security.KeyFactory
+import java.security.MessageDigest
 import java.security.SecureRandom
+import java.security.Signature
+import java.security.spec.X509EncodedKeySpec
 import java.util.ArrayDeque
 import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.delay
@@ -59,6 +63,10 @@ fun Application.module(store: PeerStore = PeerStore()) {
             val body = runCatching { call.receive<PeerRecord>() }.getOrNull()
             if (body == null || body.meshId.isBlank()) {
                 call.respond(HttpStatusCode.BadRequest)
+                return@post
+            }
+            if (!verifyRegistration(body)) {
+                call.respond(HttpStatusCode.Conflict)
                 return@post
             }
             val token = store.tryRegister(body)
@@ -106,6 +114,7 @@ class PeerStore {
     private val random = SecureRandom()
 
     fun tryRegister(record: PeerRecord): String? {
+        if (!verifyRegistration(record)) return null
         prune()
         val now = System.currentTimeMillis()
         val last = lastPostMs[record.meshId]
@@ -229,11 +238,54 @@ private fun isUniqueLocalV6(host: String): Boolean {
     return first and 0xfe00 == 0xfc00
 }
 
+internal fun verifyRegistration(record: PeerRecord): Boolean {
+    val signPk = parseHex(record.signPk) ?: return false
+    val sig = parseHex(record.sig) ?: return false
+    if (signPk.size != 32 || sig.size != 64) return false
+    val meshBytes = parseHex(record.meshId) ?: return false
+    val digest = MessageDigest.getInstance("SHA-256").digest(signPk)
+    val expectedMesh = digest.copyOf(16)
+    digest.fill(0)
+    if (!expectedMesh.contentEquals(meshBytes)) return false
+    val message = (record.meshId + record.addresses.sorted().joinToString() + record.ts.toString())
+        .toByteArray(Charsets.UTF_8)
+    return ed25519Verify(signPk, sig, message)
+}
+
+private val ED25519_SPKI_PREFIX = byteArrayOf(
+    0x30, 0x2a, 0x30, 0x05, 0x06, 0x03, 0x2b, 0x65, 0x70, 0x03, 0x21, 0x00,
+)
+
+internal fun ed25519Verify(publicKey: ByteArray, signature: ByteArray, message: ByteArray): Boolean {
+    if (publicKey.size != 32 || signature.size != 64) return false
+    return try {
+        val pub = KeyFactory.getInstance("Ed25519")
+            .generatePublic(X509EncodedKeySpec(ED25519_SPKI_PREFIX + publicKey))
+        val verifier = Signature.getInstance("Ed25519")
+        verifier.initVerify(pub)
+        verifier.update(message)
+        verifier.verify(signature)
+    } catch (_: Throwable) {
+        false
+    }
+}
+
+internal fun parseHex(hex: String): ByteArray? {
+    val s = hex.trim()
+    if (s.isEmpty() || s.length % 2 != 0) return null
+    if (s.any { it !in '0'..'9' && it !in 'a'..'f' && it !in 'A'..'F' }) return null
+    return ByteArray(s.length / 2) { i ->
+        s.substring(i * 2, i * 2 + 2).toInt(16).toByte()
+    }
+}
+
 @Serializable
 data class PeerRecord(
     val meshId: String,
     val addresses: List<String> = emptyList(),
     val ts: Long,
+    val signPk: String = "",
+    val sig: String = "",
 )
 
 @Serializable

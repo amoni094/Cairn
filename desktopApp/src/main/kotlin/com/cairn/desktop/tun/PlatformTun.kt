@@ -3,7 +3,6 @@ package com.cairn.desktop.tun
 import com.cairn.core.util.SecureLog
 import com.sun.jna.Library
 import com.sun.jna.Native
-import com.sun.jna.NativeLibrary
 import com.sun.jna.Pointer
 import com.sun.jna.Structure
 import com.sun.jna.WString
@@ -368,16 +367,20 @@ object WindowsTun : PlatformTun() {
 
     @Volatile private var lib: WintunLib? = null
 
-    private fun loadLib(): WintunLib {
-        lib?.let { return it }
+    private fun resolveWintunPath(): String {
         val resourcesDir = System.getProperty("compose.application.resources.dir")
             ?: error("wintun.dll must be loaded from compose.application.resources.dir")
         val dll = File(resourcesDir, "wintun.dll")
         if (!dll.isFile || dll.length() == 0L) {
             error("wintun.dll not found in compose resources dir: $resourcesDir")
         }
-        NativeLibrary.addSearchPath("wintun", resourcesDir)
-        return Native.load("wintun", WintunLib::class.java).also { lib = it }
+        return dll.absolutePath
+    }
+
+    private fun loadLib(): WintunLib {
+        lib?.let { return it }
+        val path = resolveWintunPath()
+        return Native.load(path, WintunLib::class.java).also { lib = it }
     }
 
     override fun open(name: String, address: String, prefixLen: Int, mtu: Int): TunHandle {
