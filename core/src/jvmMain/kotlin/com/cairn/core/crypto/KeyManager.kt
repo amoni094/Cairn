@@ -20,8 +20,8 @@ import kotlin.io.path.exists
  *
  * The PKCS12 password is a 32-byte random secret stored in the OS keychain
  * (macOS Keychain, Linux libsecret, Windows Credential Manager). If the
- * keychain is unavailable, KeyManager logs an error and throws rather than
- * writing an unprotected `master.key`.
+ * keychain is unavailable, KeyManager throws unless CAIRN_ALLOW_FILE_MASTER=1
+ * opts into a 0600 `master.key` file fallback.
  */
 actual class KeyManager actual constructor(
     private val nacl: NaclBridge,
@@ -128,8 +128,8 @@ actual class KeyManager actual constructor(
                 if (OsKeychain.set(keychainSlot(), fromFile)) {
                     deleteMasterFileIfPresent()
                 } else {
-                    fromFile.wipe()
                     refuseUnprotectedMaster()
+                    restrictOwnerOnly(masterFile)
                 }
                 cachedMaster = fromFile.copyOf()
                 return fromFile
@@ -139,8 +139,8 @@ actual class KeyManager actual constructor(
         val generated = ByteArray(MASTER_BYTES)
         SecureRandom().nextBytes(generated)
         if (!OsKeychain.set(keychainSlot(), generated)) {
-            generated.wipe()
             refuseUnprotectedMaster()
+            persistMasterFile(generated)
         } else {
             deleteMasterFileIfPresent()
         }
@@ -148,9 +148,19 @@ actual class KeyManager actual constructor(
         return generated
     }
 
-    private fun refuseUnprotectedMaster(): Nothing {
+    private fun refuseUnprotectedMaster() {
+        if (System.getenv("CAIRN_ALLOW_FILE_MASTER") == "1") {
+            SecureLog.w(TAG, "OS keychain unavailable; CAIRN_ALLOW_FILE_MASTER=1 using 0600 master.key")
+            return
+        }
         SecureLog.e(TAG, "OS keychain unavailable; refusing unprotected master.key")
         error("OS keychain unavailable; refusing unprotected master.key")
+    }
+
+    private fun persistMasterFile(secret: ByteArray) {
+        createOwnerOnlyFile(masterFile)
+        FileOutputStream(masterFile).use { it.write(secret) }
+        restrictOwnerOnly(masterFile)
     }
 
     private fun deleteMasterFileIfPresent() {

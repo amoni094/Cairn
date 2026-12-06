@@ -107,8 +107,7 @@ class SphinxLayer @Inject constructor(
                 // (and software sharedSecret) re-clamp idempotently. Hops i>0 use an
                 // accumulated scalar; re-clamping would break peel, so never nacl there.
                 val ss = if (i == 0) {
-                    if (nacl.isAvailable) nacl.curve25519DH(priv, hops[i].publicKey)
-                    else Curve25519.sharedSecret(priv, hops[i].publicKey)
+                    nacl.x25519(priv, hops[i].publicKey)
                 } else {
                     Curve25519.sharedSecretAccumulated(priv, hops[i].publicKey)
                 } ?: return AppResult.Failure("X25519 rejected mix public key")
@@ -337,10 +336,9 @@ class SphinxLayer @Inject constructor(
         )
     }
 
-    /** Mix-node peel DH: libsodium when loaded, variable-time software otherwise. */
+    /** Mix-node peel DH via [NaclBridge.x25519] (fail-closed when libsodium is absent). */
     private fun peelDh(nodePrivate: ByteArray, alpha: ByteArray): ByteArray? {
-        return if (nacl.isAvailable) nacl.curve25519DH(nodePrivate, alpha)
-        else Curve25519.sharedSecret(nodePrivate, alpha)
+        return nacl.x25519(nodePrivate, alpha)
     }
 
     private fun padPayload(inner: ByteArray): AppResult<ByteArray> {

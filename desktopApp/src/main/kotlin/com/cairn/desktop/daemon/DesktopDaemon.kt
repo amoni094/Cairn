@@ -141,6 +141,7 @@ class DesktopDaemon(
             profile = profile,
             torSocks = socks,
             httpFactory = ::createRendezvousHttpClient,
+            keyManager = keys,
         )
         runCatching {
             client.refreshInto(tracker, meshHex, LocalListenAddresses.current())

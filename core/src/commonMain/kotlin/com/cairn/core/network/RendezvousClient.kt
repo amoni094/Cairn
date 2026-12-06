@@ -1,9 +1,12 @@
 package com.cairn.core.network
 
+import com.cairn.core.crypto.KeyManager
 import com.cairn.core.routing.BearerType
 import com.cairn.core.routing.RoutingProfile
 import com.cairn.core.routing.RoutingTable
+import com.cairn.core.util.AppResult
 import com.cairn.core.util.SecureLog
+import com.cairn.core.util.wipe
 import io.ktor.client.HttpClient
 import io.ktor.client.request.get
 import io.ktor.client.request.header
@@ -29,6 +32,7 @@ class RendezvousClient(
     private val profile: RoutingProfile = RoutingProfile.BALANCED,
     private val torSocks: TorSocksConnector? = null,
     private val httpFactory: ((TorEndpoint?) -> HttpClient)? = null,
+    private val keyManager: KeyManager? = null,
 ) {
     @Volatile
     private var fetchToken: String? = null
@@ -37,10 +41,29 @@ class RendezvousClient(
         val http = httpForCall() ?: return
         val ts = System.currentTimeMillis()
         val filtered = Rfc1918Addresses.filter(addresses)
-        val body = http.post("${base()}/peers") {
-            header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
-            setBody(registerJson(meshId, filtered, ts))
-        }.bodyAsText()
+        val km = keyManager ?: return
+        val signPk = when (val r = km.identityPublicKey()) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> return
+        }
+        val preimage = (meshId + filtered.sorted().joinToString(",") + ts.toString())
+            .encodeToByteArray()
+        val sig = when (val r = km.ed25519Sign(preimage)) {
+            is AppResult.Success -> r.value
+            is AppResult.Failure -> {
+                signPk.wipe()
+                return
+            }
+        }
+        val body = try {
+            http.post("${base()}/peers") {
+                header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+                setBody(registerJson(meshId, filtered, ts, toHex(signPk), toHex(sig)))
+            }.bodyAsText()
+        } finally {
+            signPk.wipe()
+            sig.wipe()
+        }
         parseTokenJson(body)?.let { fetchToken = it }
     }
 
@@ -158,10 +181,19 @@ internal fun parseTokenJson(body: String): String? {
     return body.substring(q1 + 1, q2).ifEmpty { null }
 }
 
-internal fun registerJson(meshId: String, addresses: List<String>, ts: Long): String {
+internal fun registerJson(
+    meshId: String,
+    addresses: List<String>,
+    ts: Long,
+    signPk: String,
+    sig: String,
+): String {
     val addr = addresses.joinToString(",") { "\"${jsonEsc(it)}\"" }
-    return """{"meshId":"${jsonEsc(meshId)}","addresses":[$addr],"ts":$ts}"""
+    return """{"meshId":"${jsonEsc(meshId)}","addresses":[$addr],"ts":$ts,"signPk":"${jsonEsc(signPk)}","sig":"${jsonEsc(sig)}"}"""
 }
+
+internal fun toHex(bytes: ByteArray): String =
+    bytes.joinToString("") { b -> "%02x".format(b.toInt() and 0xff) }
 
 internal fun parsePeerListJson(body: String): List<PeerRecord> {
     val start = body.indexOf('[')

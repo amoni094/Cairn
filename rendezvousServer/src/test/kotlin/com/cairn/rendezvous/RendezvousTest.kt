@@ -79,15 +79,15 @@ class RendezvousTest {
     }
 
     @Test
-    fun `client stale ts does not expire peer`() = testApplication {
+    fun `POST stale ts returns 409`() = testApplication {
         application { module() }
         val id = TestId()
-        val staleTs = System.currentTimeMillis() - PeerStore.TTL_MS - 1_000
-        val token = register(id, staleTs, listOf("10.0.0.1:5555"))
-        val body = client.get("/peers") {
-            header(HttpHeaders.Authorization, "Bearer $token")
-        }.bodyAsText()
-        assertTrue(body.contains(id.meshId))
+        val staleTs = System.currentTimeMillis() - 120_000 - 1_000
+        val response = client.post("/peers") {
+            header(HttpHeaders.ContentType, ContentType.Application.Json.toString())
+            setBody(id.json(listOf("10.0.0.1:5555"), staleTs))
+        }
+        assertEquals(HttpStatusCode.Conflict, response.status)
     }
 
     @Test
@@ -95,7 +95,7 @@ class RendezvousTest {
         val store = PeerStore()
         val id = TestId()
         val token = store.tryRegister(
-            id.record(listOf("10.0.0.1:5555"), 1L),
+            id.record(listOf("10.0.0.1:5555"), System.currentTimeMillis()),
         )
         requireNotNull(token)
         assertEquals(1, store.size())
@@ -199,7 +199,7 @@ private class TestId {
     }
 
     fun sign(addresses: List<String>, ts: Long): String {
-        val message = (meshId + addresses.sorted().joinToString() + ts.toString())
+        val message = (meshId + addresses.sorted().joinToString(",") + ts.toString())
             .toByteArray(Charsets.UTF_8)
         val signer = Signature.getInstance("Ed25519")
         signer.initSign(keyPair.private)

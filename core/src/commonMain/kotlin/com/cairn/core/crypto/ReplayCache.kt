@@ -100,7 +100,13 @@ class ReplayCache(
         return false
     }
 
-    /** True when the cache must refuse new tags. Never evicts — eviction re-enables replays. */
+    /**
+     * True when the cache must refuse new tags. Never evicts — eviction re-enables replays.
+     *
+     * An attacker who wraps 400k unique valid onions causes inbound blackout until the next mix
+     * key rotation (~4h). The correct fix is time-windowed tag expiry rather than capacity-based;
+     * this is a known limitation tracked for a future release.
+     */
     private fun failClosedIfFull(): Boolean {
         if (tagCount < evictThreshold && tagCount < maxTags) return false
         SecureLog.w(TAG, "replay cache full (count=$tagCount); refusing new tags")

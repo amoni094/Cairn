@@ -216,6 +216,7 @@ class MeshDaemon : Service() {
             profile = profile,
             torSocks = socks,
             httpFactory = ::createRendezvousHttpClient,
+            keyManager = keyManager,
         )
         runCatching {
             client.refreshInto(tracker, meshHex, LocalListenAddresses.current())

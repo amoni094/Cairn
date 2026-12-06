@@ -21,8 +21,11 @@ class RendezvousClientParseTest {
     }
 
     @Test
-    fun `registerJson round-trips meshId addresses ts`() {
-        val body = registerJson("aabb", listOf("1.2.3.4:5555"), 99L)
-        assertEquals("""{"meshId":"aabb","addresses":["1.2.3.4:5555"],"ts":99}""", body)
+    fun `registerJson includes signPk and sig`() {
+        val body = registerJson("aabb", listOf("1.2.3.4:5555"), 99L, "aa", "bb")
+        assertEquals(
+            """{"meshId":"aabb","addresses":["1.2.3.4:5555"],"ts":99,"signPk":"aa","sig":"bb"}""",
+            body,
+        )
     }
 }

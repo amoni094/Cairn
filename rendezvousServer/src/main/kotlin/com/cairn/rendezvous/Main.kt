@@ -247,7 +247,8 @@ internal fun verifyRegistration(record: PeerRecord): Boolean {
     val expectedMesh = digest.copyOf(16)
     digest.fill(0)
     if (!expectedMesh.contentEquals(meshBytes)) return false
-    val message = (record.meshId + record.addresses.sorted().joinToString() + record.ts.toString())
+    if (kotlin.math.abs(System.currentTimeMillis() - record.ts) > 120_000) return false
+    val message = (record.meshId + record.addresses.sorted().joinToString(",") + record.ts.toString())
         .toByteArray(Charsets.UTF_8)
     return ed25519Verify(signPk, sig, message)
 }

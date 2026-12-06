@@ -5,8 +5,9 @@ import com.cairn.core.util.SecureLog
 
 /**
  * OS secret-service wrapper (macOS Keychain, Linux libsecret, Windows Credential
- * Manager) via java-keyring. Failures are logged without secrets and return null
- * so callers can use the 0600 file fallback.
+ * Manager) via java-keyring. Failures are logged without secrets and return null.
+ * Callers refuse an unprotected master.key unless CAIRN_ALLOW_FILE_MASTER=1
+ * opts into the 0600 file fallback.
  */
 internal object OsKeychain {
     private const val TAG = "OsKeychain"
