@@ -42,7 +42,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.privacymesh.tunnel"
+    namespace = "com.cairn.tunnel"
     compileSdk = 35
     defaultConfig {
         minSdk = 26

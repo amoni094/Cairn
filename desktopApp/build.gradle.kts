@@ -20,7 +20,7 @@ dependencies {
 
 compose.desktop {
     application {
-        mainClass = "com.privacymesh.desktop.MainKt"
+        mainClass = "com.cairn.desktop.MainKt"
 
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg, TargetFormat.Msi)
@@ -42,7 +42,7 @@ compose.desktop {
                 shortcut = true
             }
             macOS {
-                bundleID = "com.privacymesh.desktop"
+                bundleID = "com.cairn.desktop"
                 iconFile.set(file("src/main/resources/icon.icns"))
                 appStore = false
                 // Compose jpackage rejects 0.x for DMG (CFBundleVersion MAJOR must be > 0).

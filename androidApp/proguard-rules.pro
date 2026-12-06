@@ -1,9 +1,9 @@
 # Cairn — keep crypto, JNA, Room, Hilt. Never keep logs of identifiers.
 
 -keep class com.sun.jna.** { *; }
--keep class com.privacymesh.core.crypto.NaclBridge { *; }
--keep class com.privacymesh.core.network.ReticulumBridge { *; }
--keep class com.privacymesh.core.network.ReticulumNative { *; }
+-keep class com.cairn.core.crypto.NaclBridge { *; }
+-keep class com.cairn.core.network.ReticulumBridge { *; }
+-keep class com.cairn.core.network.ReticulumNative { *; }
 
 -keep class net.sqlcipher.** { *; }
 -keep class net.sqlcipher.database.** { *; }

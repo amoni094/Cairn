@@ -80,7 +80,7 @@ final class VpnManager: ObservableObject {
         }
         let mgr = NETunnelProviderManager()
         let proto = NETunnelProviderProtocol()
-        proto.providerBundleIdentifier = "com.privacymesh.ios.tunnel"
+        proto.providerBundleIdentifier = "com.cairn.ios.tunnel"
         proto.serverAddress = "Cairn"
         proto.providerConfiguration = ["profile": profile.rawValue]
         mgr.protocolConfiguration = proto

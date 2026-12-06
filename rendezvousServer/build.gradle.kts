@@ -6,7 +6,7 @@ plugins {
 }
 
 application {
-    mainClass.set("com.privacymesh.rendezvous.MainKt")
+    mainClass.set("com.cairn.rendezvous.MainKt")
 }
 
 dependencies {

@@ -15,7 +15,7 @@ if (keystorePropertiesFile.exists()) {
 }
 
 android {
-    namespace = "com.privacymesh"
+    namespace = "com.cairn"
     compileSdk = 35
 
     defaultConfig {

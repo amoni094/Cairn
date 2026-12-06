@@ -34,9 +34,9 @@ final class MeshDaemon {
     }
     private var coverTimer: DispatchSourceTimer?
     private var probeTimer: DispatchSourceTimer?
-    private let queue = DispatchQueue(label: "com.privacymesh.daemon", qos: .utility)
+    private let queue = DispatchQueue(label: "com.cairn.daemon", qos: .utility)
     private var sessionCounter: UInt32 = 1
-    private let log = OSLog(subsystem: "com.privacymesh.ios.tunnel", category: "daemon")
+    private let log = OSLog(subsystem: "com.cairn.ios.tunnel", category: "daemon")
 
     func start(profile: RoutingProfile) {
         self.profile = profile

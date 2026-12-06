@@ -11,5 +11,5 @@ plugins {
     alias(libs.plugins.kotlin.serialization) apply false
 }
 
-group = "com.privacymesh"
+group = "com.cairn"
 version = "0.1.0"

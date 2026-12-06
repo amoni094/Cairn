@@ -33,8 +33,8 @@ final class BleBearer: NSObject {
     private var nextMsgId: UInt16 = 0
     private var started = false
     private var advertising = false
-    private let bleQueue = DispatchQueue(label: "com.privacymesh.ble", qos: .utility)
-    private let log = OSLog(subsystem: "com.privacymesh.ios.tunnel", category: "ble")
+    private let bleQueue = DispatchQueue(label: "com.cairn.ble", qos: .utility)
+    private let log = OSLog(subsystem: "com.cairn.ios.tunnel", category: "ble")
     private let packetCharUUID: CBUUID
 
     /// False when scanning only (no established peripheral / no subscribers).

@@ -58,7 +58,7 @@ kotlin {
 }
 
 android {
-    namespace = "com.privacymesh.core"
+    namespace = "com.cairn.core"
     compileSdk = 35
     defaultConfig {
         minSdk = 26

@@ -5,7 +5,7 @@ import CairnCore
 #endif
 
 final class PacketTunnelProvider: NEPacketTunnelProvider {
-    private let log = OSLog(subsystem: "com.privacymesh.ios.tunnel", category: "tun")
+    private let log = OSLog(subsystem: "com.cairn.ios.tunnel", category: "tun")
     private var daemon: MeshDaemon?
     private var reading = false
     private var powerObserver: NSObjectProtocol?

@@ -123,8 +123,8 @@ Download: [GitHub Releases](https://github.com/amoni094/privacy-mesh-kmp/release
 
 As a background service:
 ```bash
-sudo cp packaging/macos/com.privacymesh.plist /Library/LaunchDaemons/
-sudo launchctl load /Library/LaunchDaemons/com.privacymesh.plist
+sudo cp packaging/macos/com.cairn.plist /Library/LaunchDaemons/
+sudo launchctl load /Library/LaunchDaemons/com.cairn.plist
 ```
 
 ### Windows

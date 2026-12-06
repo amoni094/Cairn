@@ -8,7 +8,7 @@ final class ReplayCache {
     static let maxTags = 500_000
     static let evictThreshold = 400_000
     static let bloomBits = 1 << 16
-    static let appGroupId = "group.com.privacymesh"
+    static let appGroupId = "group.com.cairn"
     static let dbFileName = "replay_tags.db"
 
     private let lock = NSLock()

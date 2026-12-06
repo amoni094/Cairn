@@ -15,7 +15,7 @@ final class TorClient {
     static let rendezvousIsolate = "rendezvous"
 
     private(set) var endpoint: (host: String, port: UInt16)?
-    private let log = OSLog(subsystem: "com.privacymesh.ios.tunnel", category: "tor")
+    private let log = OSLog(subsystem: "com.cairn.ios.tunnel", category: "tor")
     private let lock = NSLock()
 
     var isAvailable: Bool {
