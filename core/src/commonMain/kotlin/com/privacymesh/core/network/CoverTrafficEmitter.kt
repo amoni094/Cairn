@@ -29,7 +29,7 @@ import kotlinx.coroutines.delay
  * with [InboundPacketHandler.COVER_MAGIC_0]/[COVER_MAGIC_1] so the exit
  * hop drops it in [InboundPacketHandler.deliverInner] with no log.
  *
- * When the sampled interval is 0 (SOS), the loop skips emit.
+ * When the sampled interval is 0, the loop skips emit.
  */
 @Singleton
 class CoverTrafficEmitter @Inject constructor(

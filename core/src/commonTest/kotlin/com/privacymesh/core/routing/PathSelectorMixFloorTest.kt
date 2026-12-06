@@ -15,7 +15,6 @@ class PathSelectorMixFloorTest {
 
     @Test
     fun `minMixSetSize defaults`() {
-        assertEquals(1, RoutingProfile.SOS.minMixSetSize)
         assertEquals(3, RoutingProfile.BALANCED.minMixSetSize)
         assertEquals(5, RoutingProfile.INTERNET_DOWN_RELAY.minMixSetSize)
         assertEquals(20, RoutingProfile.MAX_PRIVACY.minMixSetSize)

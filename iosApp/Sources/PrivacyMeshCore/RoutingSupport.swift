@@ -6,7 +6,6 @@ enum RoutingProfile: String, CaseIterable, Identifiable {
     case balanced = "BALANCED"
     case maxPrivacy = "MAX_PRIVACY"
     case internetDownRelay = "INTERNET_DOWN_RELAY"
-    case sos = "SOS"
 
     var id: String { rawValue }
 
@@ -15,15 +14,13 @@ enum RoutingProfile: String, CaseIterable, Identifiable {
         case .balanced: return "Balanced"
         case .maxPrivacy: return "Max Privacy"
         case .internetDownRelay: return "Internet-down relay"
-        case .sos: return "SOS"
         }
     }
 
     var usesSphinx: Bool { self == .maxPrivacy }
-    /// Mean Poisson interval for cover traffic in ms. 0 = no cover (SOS).
+    /// Mean Poisson interval for cover traffic in ms. 0 = no cover.
     var coverIntervalMs: Int {
         switch self {
-        case .sos: return 0
         case .internetDownRelay: return 10_000
         case .balanced: return 5_000
         case .maxPrivacy: return 2_000

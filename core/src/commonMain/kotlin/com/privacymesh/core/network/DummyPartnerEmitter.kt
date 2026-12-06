@@ -73,11 +73,11 @@ class DummyPartnerEmitter @Inject constructor(
 
     /**
      * Called by [com.privacymesh.core.messaging.DraftQueue] after STATUS_SENT.
-     * SOS / INTERNET_DOWN_RELAY never accumulate dummy credits.
+     * INTERNET_DOWN_RELAY never accumulates dummy credits.
      */
     fun onRealSent(realDestMeshId: ByteArray, padBucket: Int) {
         val profile = profileProvider()
-        if (profile == RoutingProfile.SOS || profile == RoutingProfile.INTERNET_DOWN_RELAY) return
+        if (profile == RoutingProfile.INTERNET_DOWN_RELAY) return
         val n = CREDITS_PER_SEND
         val now = nowMs()
         val prevSent = lastSentMs.getAndSet(now)

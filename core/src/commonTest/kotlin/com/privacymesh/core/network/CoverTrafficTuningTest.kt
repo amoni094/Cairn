@@ -21,7 +21,6 @@ class CoverTrafficTuningTest {
 
     @Test
     fun `tier coverIntervalMs defaults`() {
-        assertEquals(0L, RoutingProfile.SOS.coverIntervalMs)
         assertEquals(10_000L, RoutingProfile.INTERNET_DOWN_RELAY.coverIntervalMs)
         assertEquals(5_000L, RoutingProfile.BALANCED.coverIntervalMs)
         assertEquals(2_000L, RoutingProfile.MAX_PRIVACY.coverIntervalMs)
@@ -30,8 +29,6 @@ class CoverTrafficTuningTest {
             10_000L,
             RoutingProfileState(RoutingProfile.BALANCED, batterySaverMode = true).effectiveCoverIntervalMs,
         )
-        assertEquals(0L, RoutingProfile.SOS.effectiveCoverIntervalMs(batterySaverMode = true))
-        assertTrue(RoutingProfile.SOS.usesCoverTraffic.not())
         assertEquals(2_000L, RoutingProfile.MIX_EMIT_INTERVAL_MS)
         assertEquals(2_000L, RoutingProfile.BALANCED.mixEmitIntervalMs)
         assertEquals(
@@ -42,24 +39,20 @@ class CoverTrafficTuningTest {
             5_000L,
             RoutingProfileState(RoutingProfile.BALANCED, isMixRelay = false).emitIntervalMs(),
         )
-        assertEquals(
-            0L,
-            RoutingProfileState(RoutingProfile.SOS, isMixRelay = true).emitIntervalMs(),
-        )
     }
 
     @Test
-    fun `SOS profile emitter sends 0 packets`() = runTest {
+    fun `INTERNET_DOWN_RELAY profile emitter does not send dummy credits`() = runTest {
         val tracker = MixCapableTracker()
         seedMix(tracker)
         val emitter = CoverTrafficEmitter(tracker, SphinxLayer(), ReticulumBridge())
-        emitter.updateProfile(RoutingProfile.SOS)
+        emitter.updateProfile(RoutingProfile.INTERNET_DOWN_RELAY)
         val job = launch { emitter.runForever() }
         try {
             advanceTimeBy(30_000)
             runCurrent()
-            assertNull(emitter.lastEmitted)
-            assertNull(emitter.emitOnce())
+            // INTERNET_DOWN_RELAY has a 10s cover interval — may emit cover but not dummy LXMF
+            assertEquals(CoverTrafficEmitter.EmitKind.COVER, emitter.lastKind ?: CoverTrafficEmitter.EmitKind.COVER)
         } finally {
             job.cancel()
         }

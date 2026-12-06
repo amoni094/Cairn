@@ -1,6 +1,6 @@
 package com.privacymesh.desktop.ui
 
-/** Desktop navigation destinations. SOS is Android-only. */
+/** Desktop navigation destinations. */
 sealed interface DesktopScreen {
     data object Tunnel : DesktopScreen
     data object Settings : DesktopScreen

@@ -179,11 +179,11 @@ class DummyPartnerEmitterTest {
     }
 
     @Test
-    fun testSosProfileSkipped() = runTest {
+    fun testInternetDownRelayProfileSkipped() = runTest {
         val env = testEnv()
         env.emitter.scope = this
         env.emitter.delaySampler = { 0L }
-        env.emitter.profileProvider = { RoutingProfile.SOS }
+        env.emitter.profileProvider = { RoutingProfile.INTERNET_DOWN_RELAY }
         env.emitter.onRealSent(ByteArray(16) { 0xEE.toByte() }, 32)
         advanceUntilIdle()
         assertEquals(0, env.emitter.creditCount())

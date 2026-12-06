@@ -51,7 +51,6 @@ A three-hop path might traverse BLE → Wi-Fi Direct → LoRa. No government age
 | **Balanced** (default) | Prefers ordinary internet/mobile paths. Relays silently for other nodes. Falls back to short-range bearers automatically when internet is unavailable. |
 | **Max Privacy** | Forces entry and exit hops to use non-internet bearers (BLE, Wi-Fi Direct, LoRa). Internet/Tor may appear in middle hops only. Maximises resistance to traffic correlation. |
 | **Internet Down Relay** | Activates when internet and mobile are both detected as unavailable. Routes exclusively over local wireless and LoRa bearers. |
-| **SOS** (Android only) | Emergency beacon burst over all available bearers simultaneously. |
 
 ### Identity and mix traffic
 
@@ -192,7 +191,7 @@ privacy-mesh-kmp/
 │                     Platform-independent. No UI.
 ├── tunnelCore/       Tunnel abstraction: IPv4 packet parser, NAT session table,
 │                     MeshTunnelEngine (tun↔mesh bridge), SOCKS5 server skeleton.
-├── androidApp/       Android: VpnService, VPN UI, SOS beacon, settings.
+├── androidApp/       Android: VpnService, VPN UI, settings.
 ├── desktopApp/       JVM: TUN device (Linux/macOS via JNA, Windows Wintun),
 │                     SOCKS5 proxy server (port 1080), tunnel status UI.
 └── rendezvousServer/ Ktor HTTP rendezvous service for WAN peer discovery.

@@ -13,7 +13,6 @@ enum class RoutingProfile {
     MAX_PRIVACY,
     BALANCED,
     INTERNET_DOWN_RELAY,
-    SOS,
     ;
 
     /** Compellability weight in path scoring. */
@@ -22,7 +21,6 @@ enum class RoutingProfile {
             MAX_PRIVACY -> 0.6
             BALANCED -> 0.1
             INTERNET_DOWN_RELAY -> 0.2
-            SOS -> 0.0
         }
 
     /** Mix hops. Null means mix layer is off. */
@@ -31,7 +29,6 @@ enum class RoutingProfile {
             MAX_PRIVACY -> 3
             BALANCED -> null
             INTERNET_DOWN_RELAY -> null
-            SOS -> null
         }
 
     val loopixMu: Double
@@ -46,7 +43,6 @@ enum class RoutingProfile {
      */
     val minMixSetSize: Int
         get() = when (this) {
-            SOS -> 1
             BALANCED -> 3
             INTERNET_DOWN_RELAY -> 5
             MAX_PRIVACY -> 20
@@ -55,7 +51,6 @@ enum class RoutingProfile {
     /** Mean Poisson interval for cover traffic in ms. 0 = no cover. */
     val coverIntervalMs: Long
         get() = when (this) {
-            SOS -> 0L
             INTERNET_DOWN_RELAY -> 10_000L
             BALANCED -> 5_000L
             MAX_PRIVACY -> MIX_EMIT_INTERVAL_MS
@@ -67,7 +62,6 @@ enum class RoutingProfile {
 
     /**
      * Mean interval after battery-saver (half the rate when true).
-     * SOS stays 0 — never emit cover in emergency mode.
      */
     fun effectiveCoverIntervalMs(batterySaverMode: Boolean = false): Long =
         if (batterySaverMode) coverIntervalMs * 2 else coverIntervalMs
@@ -103,7 +97,6 @@ enum class RoutingProfile {
             MAX_PRIVACY -> "Max Privacy"
             BALANCED -> "Balanced"
             INTERNET_DOWN_RELAY -> "Internet-down relay"
-            SOS -> "SOS"
         }
 
     val securitySummary: String
@@ -121,9 +114,6 @@ enum class RoutingProfile {
                 "Protects against local WAN outage or censorship. The INTERNET_CAPABLE " +
                     "relay sees your mesh ID and destination host:port. No Tor, no mix. " +
                     "Reachability tool, not an anonymity tool."
-            SOS ->
-                "Emergency mode. No mix, no cover traffic, battery first. Reachability " +
-                    "only — not an anonymity tool."
         }
 
     /**
@@ -160,10 +150,8 @@ data class RoutingProfileState(
      * Interval the cover emitter actually samples. Mix relays always use
      * [RoutingProfile.MIX_EMIT_INTERVAL_MS] so emission rate does not leak
      * the user's UI profile. Non-relays keep per-profile [coverIntervalMs].
-     * SOS never emits cover.
      */
     fun emitIntervalMs(): Long {
-        if (profile == RoutingProfile.SOS) return 0L
         val mean = if (isMixRelay) RoutingProfile.MIX_EMIT_INTERVAL_MS else profile.coverIntervalMs
         if (mean == 0L) return 0L
         return if (batterySaverMode) mean * 2 else mean

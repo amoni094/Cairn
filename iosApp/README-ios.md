@@ -115,4 +115,4 @@ keys are rejected against the same 7-point libsodium blocklist as Kotlin.
 ## Profiles
 
 `BALANCED`, `MAX_PRIVACY` (3-hop Sphinx + Poisson cover mean 5s + loop probes
-every 60s), `INTERNET_DOWN_RELAY`, `SOS`.
+every 60s), `INTERNET_DOWN_RELAY`.

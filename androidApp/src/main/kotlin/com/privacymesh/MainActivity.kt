@@ -29,7 +29,7 @@ import dagger.hilt.android.AndroidEntryPoint
 
 /**
  * Single-activity host. VPN tunnel control is the primary screen.
- * Settings, profile selection, advanced routing config, and SOS are
+ * Settings, profile selection, and advanced routing config are
  * reachable from there. Messaging UI has been removed — PrivacyMesh is
  * a protocol layer, not a messaging application.
  */
