@@ -20,3 +20,8 @@
 }
 
 -dontwarn org.bouncycastle.**
+-dontwarn java.awt.Component
+-dontwarn java.awt.GraphicsEnvironment
+-dontwarn java.awt.HeadlessException
+-dontwarn java.awt.Window
+-dontwarn org.slf4j.impl.StaticLoggerBinder
