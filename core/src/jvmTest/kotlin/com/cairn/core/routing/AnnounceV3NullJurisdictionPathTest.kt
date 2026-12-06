@@ -2,6 +2,7 @@ package com.cairn.core.routing
 
 import com.cairn.core.network.MeshPreferences
 import com.cairn.core.network.MixCapablePeer
+import com.cairn.core.network.MixCapableTracker
 import com.cairn.core.util.AppResult
 import kotlin.test.Test
 import kotlin.test.assertTrue
@@ -30,6 +31,8 @@ class AnnounceV3NullJurisdictionPathTest {
                     lastSeenMs = System.currentTimeMillis(),
                     inboundBearer = BearerType.BLE,
                     signatureValid = true,
+                    seenCount = MixCapableTracker.MIN_SIGHTINGS,
+                    firstSeenMs = System.currentTimeMillis() - MixCapableTracker.MIN_UPTIME_MS,
                 ),
                 inboundBearer = BearerType.BLE,
                 estimatedRttMs = 20,

@@ -76,3 +76,7 @@ ksp {
 dependencies {
     add("kspAndroid", libs.room.compiler)
 }
+
+tasks.withType<Test>().configureEach {
+    systemProperty("com.cairn.enable-libsodium-fallback", "true")
+}

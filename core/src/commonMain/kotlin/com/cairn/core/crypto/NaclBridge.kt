@@ -16,7 +16,8 @@ import com.sun.jna.ptr.LongByReference
  */
 // Android: libsodium.so ships in jniLibs/ and is loaded via System.loadLibrary.
 // JVM desktop: JNA searches PATH / LD_LIBRARY_PATH for libsodium.so / libsodium.dylib / sodium.dll.
-// If absent on desktop, x25519/x25519Base fall back to the pure-Kotlin Curve25519 impl;
+// If absent on desktop, x25519 throws unless allowFallback is explicitly enabled
+// (com.cairn.enable-libsodium-fallback=true or ENABLE_LIBSODIUM_FALLBACK=1).
 // ed25519KeyPairFromSeed throws (identity generation requires the native library).
 @Singleton
 class NaclBridge @Inject constructor() {
@@ -55,8 +56,8 @@ class NaclBridge @Inject constructor() {
     val canVerifyAnnounces: Boolean
         get() = true
 
-    private val allowFallback: Boolean =
-        System.getProperty("com.cairn.enable-libsodium-fallback", "true") == "true" ||
+    val allowFallback: Boolean =
+        System.getProperty("com.cairn.enable-libsodium-fallback", "false") == "true" ||
             System.getenv("ENABLE_LIBSODIUM_FALLBACK") == "1"
 
     @Volatile
@@ -105,7 +106,7 @@ class NaclBridge @Inject constructor() {
      */
     fun curve25519DH(priv: ByteArray, peer: ByteArray): ByteArray? = x25519(priv, peer)
 
-    /** X25519 DH; software fallback if libsodium is missing. Null on identity/low-order. */
+    /** X25519 DH; software fallback only when [allowFallback] is true. Null on identity/low-order. */
     fun x25519(priv: ByteArray, peer: ByteArray): ByteArray? {
         val n = native
         if (n != null) {
@@ -113,6 +114,9 @@ class NaclBridge @Inject constructor() {
             val rc = n.crypto_scalarmult_curve25519(q, priv, peer)
             if (rc == 0 && q.any { it != 0.toByte() }) return q
             return null
+        }
+        if (!allowFallback) {
+            error("libsodium is required for X25519; software fallback is disabled")
         }
         stub("x25519")
         return Curve25519.sharedSecret(priv, peer)

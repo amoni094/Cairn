@@ -100,7 +100,8 @@ class PathSelector @Inject constructor(
         val table = matchingTable(active, destinationMeshId)
         val hopCount = (table?.hopCount ?: active.maxHops).coerceIn(1, RoutingTable.MAX_HOPS)
         val mixable = candidates.filter { hop ->
-            hop.peer.isMixCapable &&
+            MixCapableTracker.mixEligible(hop.peer) &&
+                hop.peer.isMixCapable &&
                 hop.peer.interfaceIsRf &&
                 hopAllowedJurisdiction(profile, hop)
         }

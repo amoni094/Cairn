@@ -2,6 +2,7 @@ package com.cairn.core.routing
 
 import com.cairn.core.network.MeshPreferences
 import com.cairn.core.network.MixCapablePeer
+import com.cairn.core.network.MixCapableTracker
 import com.cairn.core.util.AppResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -68,6 +69,10 @@ class PathSelectorMixFloorTest {
                 interfaceIsRf = true,
                 lastSeenMs = 1_700_000_000_000L,
                 jurisdiction = "CH",
+                signatureValid = true,
+                seenCount = MixCapableTracker.MIN_SIGHTINGS,
+                firstSeenMs = 1_700_000_000_000L - MixCapableTracker.MIN_UPTIME_MS,
+                isRfBearer = true,
             ),
             inboundBearer = BearerType.WIFI_DIRECT,
             estimatedRttMs = 50L,

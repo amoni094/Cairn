@@ -4,6 +4,8 @@ import com.cairn.core.crypto.SphinxLayer
 import com.cairn.core.network.bearers.Bearer
 import com.cairn.core.routing.BearerType
 import com.cairn.core.util.SecureLog
+import com.cairn.core.util.constantTimeEquals
+import java.io.InputStream
 import java.net.DatagramPacket
 import java.net.InetAddress
 import java.net.InetSocketAddress
@@ -30,9 +32,10 @@ import kotlin.random.Random
  * TCP listen + UDP multicast discovery.
  *
  * Bind is loopback-only so the mesh port is not exposed on the LAN without
- * explicit consent. Accepted frames are logged, not forwarded: mDNS identity
- * is unauthenticated in Phase 1. Timeouts: accept/read/multicast all use
- * [SO_TIMEOUT_MS] — no infinite blocking reads.
+ * explicit consent. Each start() mints a 32-byte TCP auth token; the first
+ * 32 bytes of every accepted connection must match it. mDNS is discovery
+ * only — multicast datagrams are never demuxed to inbound. Timeouts:
+ * accept/read/multicast all use [SO_TIMEOUT_MS] — no infinite blocking reads.
  */
 class TcpBearerManager(
     private val port: Int = DEFAULT_PORT,
@@ -49,6 +52,7 @@ class TcpBearerManager(
     private val lifecycle = Mutex()
     private val peers = java.util.concurrent.ConcurrentHashMap<String, Int>()
     private val sessionNonce = ByteArray(8).also { java.security.SecureRandom().nextBytes(it) }
+    @Volatile private var sessionToken: ByteArray? = null
 
     override fun attachInbound(handler: (ByteArray) -> Unit) {
         inbound = handler
@@ -59,6 +63,8 @@ class TcpBearerManager(
             if (scope != null) return@withLock
             val started = CoroutineScope(SupervisorJob() + Dispatchers.IO)
             scope = started
+            val token = ByteArray(TCP_AUTH_LEN).also { java.security.SecureRandom().nextBytes(it) }
+            sessionToken = token
             val ss = ServerSocket()
             ss.soTimeout = SO_TIMEOUT_MS
             ss.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), port))
@@ -80,6 +86,8 @@ class TcpBearerManager(
             inbound = null
             scope?.cancel()
             peers.clear()
+            sessionToken?.fill(0)
+            sessionToken = null
             scope = null
             runCatching { server?.close() }
             runCatching { multicast?.close() }
@@ -93,21 +101,28 @@ class TcpBearerManager(
         withContext(Dispatchers.IO) {
             // Bind is loopback-only; do not send to multicast-discovered LAN IPs
             // until 0.0.0.0 bind is an explicit consented mode.
+            val token = sessionToken?.copyOf() ?: return@withContext false
             val targets = listOf("127.0.0.1")
             var anySucceeded = false
-            for (target in targets) {
-                try {
-                    Socket().use { socket ->
-                        socket.connect(InetSocketAddress(target, port), CONNECT_TIMEOUT_MS)
-                        socket.soTimeout = SO_TIMEOUT_MS
-                        val framed = SphinxLayer.padOutgoing(payload)
-                        socket.getOutputStream().write(framed)
-                        socket.getOutputStream().flush()
+            try {
+                for (target in targets) {
+                    try {
+                        Socket().use { socket ->
+                            socket.connect(InetSocketAddress(target, port), CONNECT_TIMEOUT_MS)
+                            socket.soTimeout = SO_TIMEOUT_MS
+                            val framed = SphinxLayer.padOutgoing(payload)
+                            val out = socket.getOutputStream()
+                            out.write(token)
+                            out.write(framed)
+                            out.flush()
+                        }
+                        anySucceeded = true
+                    } catch (_: Exception) {
+                        SecureLog.w(TAG, "send failed to $target:$port")
                     }
-                    anySucceeded = true
-                } catch (_: Exception) {
-                    SecureLog.w(TAG, "send failed to $target:$port")
                 }
+            } finally {
+                token.fill(0)
             }
             anySucceeded
         }
@@ -120,6 +135,11 @@ class TcpBearerManager(
             try {
                 ss.accept().use { client ->
                     client.soTimeout = SO_TIMEOUT_MS
+                    val expected = sessionToken ?: return@use
+                    val presented = readFully(client.getInputStream(), TCP_AUTH_LEN) ?: return@use
+                    val ok = presented.constantTimeEquals(expected)
+                    presented.fill(0)
+                    if (!ok) return@use
                     val buf = ByteArray(MAX_FRAME_BYTES)
                     val n = client.getInputStream().read(buf)
                     if (n > 0) {
@@ -143,10 +163,6 @@ class TcpBearerManager(
                 ms.receive(packet)
                 val peerIp = packet.address.hostAddress
                 if (peerIp != null && peerIp != "127.0.0.1") peers[peerIp] = port
-                if (SphinxLayer.extractSphinx(packet.data.copyOf(packet.length)) != null) continue
-                if (packet.length > 0) {
-                    inbound?.invoke(SphinxLayer.unpadIncoming(packet.data.copyOf(packet.length)))
-                }
             } catch (_: SocketTimeoutException) {
                 // expected — re-check cancellation; announceLoop owns beacons
             } catch (_: Exception) {
@@ -173,9 +189,21 @@ class TcpBearerManager(
         runCatching { ms.send(packet) }
     }
 
+    private fun readFully(input: InputStream, n: Int): ByteArray? {
+        val buf = ByteArray(n)
+        var off = 0
+        while (off < n) {
+            val r = input.read(buf, off, n - off)
+            if (r < 0) return null
+            off += r
+        }
+        return buf
+    }
+
     companion object {
         private const val TAG = "TcpBearer"
         private const val DEFAULT_PORT = 4242
+        private const val TCP_AUTH_LEN = 32
         private const val SO_TIMEOUT_MS = 2_000
         private const val CONNECT_TIMEOUT_MS = 3_000
         private const val MAX_FRAME_BYTES = SphinxLayer.MAX_PADDED_FRAME

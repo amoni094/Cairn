@@ -211,6 +211,9 @@ class SphinxLayer @Inject constructor(
 
     /** Peel one hop: verify gamma, decrypt beta/payload, blind alpha, emit replay tag. */
     fun processHop(nodePrivate: ByteArray, packet: SphinxPacket): AppResult<PeeledHop> {
+        if (!nacl.isAvailable && !nacl.allowFallback) {
+            return AppResult.Failure("libsodium required for Sphinx peel; software X25519 fallback disabled")
+        }
         if (Curve25519.isLowOrder(packet.alpha)) {
             return AppResult.Failure("Rejected low-order alpha")
         }

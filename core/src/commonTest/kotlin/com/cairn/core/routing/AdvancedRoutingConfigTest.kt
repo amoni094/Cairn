@@ -2,6 +2,7 @@ package com.cairn.core.routing
 
 import com.cairn.core.network.MeshPreferences
 import com.cairn.core.network.MixCapablePeer
+import com.cairn.core.network.MixCapableTracker
 import com.cairn.core.util.AppResult
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -290,6 +291,10 @@ class AdvancedRoutingConfigTest {
                 interfaceIsRf = rf,
                 lastSeenMs = 1_700_000_000_000L,
                 jurisdiction = jurisdiction,
+                signatureValid = true,
+                seenCount = MixCapableTracker.MIN_SIGHTINGS,
+                firstSeenMs = 1_700_000_000_000L - MixCapableTracker.MIN_UPTIME_MS,
+                isRfBearer = rf,
             ),
             inboundBearer = bearer,
             estimatedRttMs = 50L,
