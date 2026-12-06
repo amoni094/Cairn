@@ -82,7 +82,7 @@ class FileMeshPreferences(
     }
 
     private fun flag(key: String): Flow<Boolean> =
-        propsFlow.map { it.getProperty(key, "true").toBoolean() }
+        propsFlow.map { it.getProperty(key, "false").toBoolean() }
 
     private fun readProfile(props: Properties): RoutingProfile {
         val value = props.getProperty(KEY_PROFILE)?.let {

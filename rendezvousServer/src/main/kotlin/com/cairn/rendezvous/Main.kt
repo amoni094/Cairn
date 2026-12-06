@@ -111,7 +111,7 @@ class PeerStore {
         val last = lastPostMs[record.meshId]
         if (last != null && now - last < RATE_LIMIT_MS) return null
         lastPostMs[record.meshId] = now
-        val sanitized = record.copy(addresses = rfc1918Only(record.addresses))
+        val sanitized = record.copy(addresses = rfc1918Only(record.addresses), ts = now)
         peers[record.meshId] = sanitized
         prune()
         return issueToken(record.meshId, now)

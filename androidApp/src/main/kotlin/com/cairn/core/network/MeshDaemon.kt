@@ -128,14 +128,10 @@ class MeshDaemon : Service() {
         }
         runBlocking(Dispatchers.IO) {
             val finished = withTimeoutOrNull(WIPE_TIMEOUT_MS) {
-                try {
-                    runCatching { bearers.stopAll() }
-                    reticulum.shutdown()
-                    database.wipeWal()
-                    keyManager.wipeSessionKeys()
-                } catch (_: Exception) {
-                    SecureLog.w(TAG, "wipe error on destroy")
-                }
+                runCatching { bearers.stopAll() }
+                runCatching { reticulum.shutdown() }
+                runCatching { database.wipeWal() }
+                runCatching { keyManager.wipeSessionKeys() }
             }
             if (finished == null) {
                 SecureLog.w(TAG, "wipe timed out after ${WIPE_TIMEOUT_MS}ms; continuing")

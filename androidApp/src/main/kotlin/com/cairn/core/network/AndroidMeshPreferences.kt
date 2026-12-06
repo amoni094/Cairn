@@ -19,7 +19,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 
 /**
- * DataStore-backed [MeshPreferences]. Contribution flags default true for mesh relay.
+ * DataStore-backed [MeshPreferences]. Contribution flags default false.
  * [cachedProfile] is loaded once at construction so VPN engine init sees persisted value.
  */
 @Singleton
@@ -86,7 +86,7 @@ class AndroidMeshPreferences @Inject constructor(
     }
 
     private fun flag(key: androidx.datastore.preferences.core.Preferences.Key<Boolean>): Flow<Boolean> =
-        context.meshStore.data.map { it[key] ?: true }
+        context.meshStore.data.map { it[key] ?: false }
 
     companion object {
         private val KEY_PROFILE = stringPreferencesKey("routing_profile")

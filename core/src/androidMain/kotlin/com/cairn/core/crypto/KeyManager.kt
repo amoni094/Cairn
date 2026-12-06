@@ -196,7 +196,7 @@ actual class KeyManager actual constructor(
         cachedMixPublic?.let { return it.copyOf() }
         val priv = when (val r = loadOrCreateMixPrivate()) {
             is AppResult.Success -> r.value
-            is AppResult.Failure -> return ByteArray(MIX_KEY_BYTES)
+            is AppResult.Failure -> error("mix key unwrap failed")
         }
         return try {
             val pub = nacl.x25519Base(priv)
