@@ -16,7 +16,7 @@ object BleCoverIdentity {
     const val COVER_SERVICE_UUID = "0000180F-0000-1000-8000-00805F9B34FB"
     const val COVER_SERVICE_SHORT = "180F"
     const val DAY_MS = 86_400_000L
-    private val MASTER = "privacymesh-ble-daily-v1".toByteArray(Charsets.US_ASCII)
+    private val MASTER = "cairn-ble-daily-v1".toByteArray(Charsets.US_ASCII)
 
     fun daysSinceEpoch(nowMs: Long = System.currentTimeMillis()): Long = nowMs / DAY_MS
 

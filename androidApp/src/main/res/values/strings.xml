@@ -1,8 +1,8 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="app_name">PrivacyMesh</string>
+    <string name="app_name">Cairn</string>
     <string name="notification_channel_mesh">Mesh daemon</string>
-    <string name="notification_mesh_title">PrivacyMesh is running</string>
+    <string name="notification_mesh_title">Cairn is running</string>
     <string name="notification_mesh_text">Routing profile: %1$s</string>
     <string name="profile_max_privacy">Max Privacy</string>
     <string name="profile_balanced">Balanced</string>
@@ -43,6 +43,6 @@
     <string name="vpn_state_permission">VPN permission required</string>
     <string name="vpn_permission_denied">VPN permission was not granted</string>
     <string name="notification_channel_vpn">Mesh VPN</string>
-    <string name="notification_vpn_title">PrivacyMesh VPN</string>
+    <string name="notification_vpn_title">Cairn VPN</string>
     <string name="notification_vpn_text">Tunnel up · %1$s</string>
 </resources>

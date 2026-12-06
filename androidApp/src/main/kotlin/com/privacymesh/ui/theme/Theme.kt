@@ -23,10 +23,10 @@ private val DarkScheme = darkColorScheme(
  * Privacy-first dark Material3 theme. Light theme is intentionally omitted.
  */
 @Composable
-fun PrivacyMeshTheme(content: @Composable () -> Unit) {
+fun CairnTheme(content: @Composable () -> Unit) {
     MaterialTheme(
         colorScheme = DarkScheme,
-        typography = PrivacyMeshTypography,
+        typography = CairnTypography,
         content = content,
     )
 }

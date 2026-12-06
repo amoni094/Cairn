@@ -48,7 +48,7 @@ import org.koin.dsl.module
 object DesktopModule {
     private fun configDir(): File {
         val home = System.getProperty("user.home") ?: "."
-        return File(home, ".config/privacymesh").also { it.mkdirs() }
+        return File(home, ".config/cairn").also { it.mkdirs() }
     }
 
     val module = module {

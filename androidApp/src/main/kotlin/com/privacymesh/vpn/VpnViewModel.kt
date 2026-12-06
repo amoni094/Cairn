@@ -18,7 +18,7 @@ import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
 
-/** Lifecycle of the device-wide PrivacyMesh VPN. */
+/** Lifecycle of the device-wide Cairn VPN. */
 enum class VpnState {
     DISCONNECTED,
     CONNECTING,

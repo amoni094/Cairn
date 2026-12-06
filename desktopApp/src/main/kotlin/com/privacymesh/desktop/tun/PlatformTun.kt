@@ -22,7 +22,7 @@ sealed class PlatformTun {
     /**
      * Allocate (or attach to) a TUN interface.
      *
-     * @param name requested interface name (`pmesh0`, `utun0`, …)
+     * @param name requested interface name (`cairn0`, `utun0`, …)
      * @param address IPv4 address to assign (best-effort; may require root)
      * @param prefixLen CIDR prefix for [address]
      * @param mtu interface MTU
@@ -57,7 +57,7 @@ sealed class PlatformTun {
  * Native TUN descriptor plus the kernel-assigned interface name.
  *
  * @property fd OS file descriptor; `-1` means the open failed or is a stub
- * @property name interface name (`pmesh0`, `utun3`, `stub`, `error`)
+ * @property name interface name (`cairn0`, `utun3`, `stub`, `error`)
  */
 data class TunHandle(val fd: Int, val name: String)
 
@@ -364,7 +364,7 @@ object WindowsTun : PlatformTun() {
     private const val WINTUN_MIN_RING_CAPACITY = 0x20000   // 128 KiB
     private const val WINTUN_MAX_RING_CAPACITY = 0x4000000 // 64 MiB
     private const val DEFAULT_RING_CAPACITY = 0x400000     // 4 MiB
-    private const val TUNNEL_TYPE = "PrivacyMesh"
+    private const val TUNNEL_TYPE = "Cairn"
 
     @Volatile private var lib: WintunLib? = null
 
@@ -392,7 +392,7 @@ object WindowsTun : PlatformTun() {
      *    the code source, or in `compose.application.resources.dir`, leave JNA's
      *    default search alone.
      * 2. Otherwise copy resource `win32-x86-64/wintun.dll` to
-     *    `%TEMP%/privacymesh-wintun/` and [NativeLibrary.addSearchPath]. Empty
+     *    `%TEMP%/cairn-wintun/` and [NativeLibrary.addSearchPath]. Empty
      *    placeholders are skipped so a missing real DLL still fails closed.
      */
     private fun resolveWintunSearchPath() {
@@ -420,7 +420,7 @@ object WindowsTun : PlatformTun() {
             .getResourceAsStream("win32-x86-64/wintun.dll") ?: return
         val bytes = resource.use { stream -> stream.readBytes() }
         if (bytes.isEmpty()) return
-        val destDir = File(System.getProperty("java.io.tmpdir"), "privacymesh-wintun")
+        val destDir = File(System.getProperty("java.io.tmpdir"), "cairn-wintun")
         destDir.mkdirs()
         val dest = File(destDir, dllName)
         if (!dest.isFile || dest.length() != bytes.size.toLong()) {

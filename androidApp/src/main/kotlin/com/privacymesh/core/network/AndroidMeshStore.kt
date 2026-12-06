@@ -3,4 +3,4 @@ package com.privacymesh.core.network
 import android.content.Context
 import androidx.datastore.preferences.preferencesDataStore
 
-internal val Context.meshStore by preferencesDataStore("privacy_mesh_settings")
+internal val Context.meshStore by preferencesDataStore("cairn_settings")

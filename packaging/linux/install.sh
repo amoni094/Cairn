@@ -7,13 +7,13 @@ done
 SCRIPT_DIR="$(cd "$(dirname "$0")" && pwd)"
 
 # Install the app
-echo "Installing PrivacyMesh..."
-if [ ! -f "$SCRIPT_DIR/../bin/privacymesh" ]; then
-    echo "ERROR: privacymesh binary not found at $SCRIPT_DIR/../bin/privacymesh"
+echo "Installing Cairn..."
+if [ ! -f "$SCRIPT_DIR/../bin/cairn" ]; then
+    echo "ERROR: cairn binary not found at $SCRIPT_DIR/../bin/cairn"
     echo "Download a release package from https://github.com/privacymesh/privacy-mesh-kmp/releases"
     exit 1
 fi
-cp "$SCRIPT_DIR/../bin/privacymesh" /usr/local/bin/privacymesh
+cp "$SCRIPT_DIR/../bin/cairn" /usr/local/bin/cairn
 
 # Build and install TUN helper (requires gcc)
 if command -v gcc &>/dev/null; then
@@ -30,9 +30,9 @@ if command -v gcc &>/dev/null; then
         if [[ ! $confirm =~ ^[Yy]$ ]]; then echo "Aborted."; exit 1; fi
     fi
     echo "Building TUN helper..."
-    gcc -O2 -o /usr/local/bin/privacymesh-tun-helper "$SCRIPT_DIR/tun-helper.c"
-    chown root:root /usr/local/bin/privacymesh-tun-helper
-    chmod 4755 /usr/local/bin/privacymesh-tun-helper
+    gcc -O2 -o /usr/local/bin/cairn-tun-helper "$SCRIPT_DIR/tun-helper.c"
+    chown root:root /usr/local/bin/cairn-tun-helper
+    chmod 4755 /usr/local/bin/cairn-tun-helper
     echo "TUN helper installed (setuid root)"
 else
     echo "WARNING: gcc not found. TUN device requires root or manual helper install."
@@ -41,8 +41,8 @@ fi
 
 # Install systemd service
 if [ -d /etc/systemd/system ]; then
-    cp "$SCRIPT_DIR/privacymesh.service" /etc/systemd/system/
-    echo "Systemd service installed. Enable with: sudo systemctl enable --now privacymesh"
+    cp "$SCRIPT_DIR/cairn.service" /etc/systemd/system/
+    echo "Systemd service installed. Enable with: sudo systemctl enable --now cairn"
 fi
 
-echo "Done. Run: privacymesh"
+echo "Done. Run: cairn"

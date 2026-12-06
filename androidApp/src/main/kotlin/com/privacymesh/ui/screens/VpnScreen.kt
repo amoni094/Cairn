@@ -60,7 +60,7 @@ fun VpnScreen(
     Scaffold(
         topBar = {
             TopAppBar(
-                title = { Text("PrivacyMesh") },
+                title = { Text("Cairn") },
                 navigationIcon = {
                     if (onBack != null) {
                         IconButton(onClick = onBack) {

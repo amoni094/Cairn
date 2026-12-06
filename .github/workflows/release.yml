@@ -53,12 +53,12 @@ jobs:
         run: |
           VERSION="${GITHUB_REF_NAME#v}"
           cp androidApp/build/outputs/apk/release/androidApp-release.apk \
-            "PrivacyMesh-${VERSION}.apk"
+            "Cairn-${VERSION}.apk"
 
       - name: Upload APK to GitHub Release
         uses: softprops/action-gh-release@v2
         with:
-          files: PrivacyMesh-*.apk
+          files: Cairn-*.apk
 
   rendezvous-image:
     runs-on: ubuntu-latest

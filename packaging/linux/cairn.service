@@ -1,0 +1,17 @@
+[Unit]
+Description=Cairn Sphinx mesh VPN daemon
+After=network.target
+
+[Service]
+Type=simple
+ExecStart=/usr/local/bin/cairn --headless
+Restart=on-failure
+RestartSec=5
+Environment=CAIRN_DATA=/var/lib/cairn
+StateDirectory=cairn
+CapabilityBoundingSet=CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_ADMIN
+NoNewPrivileges=yes
+
+[Install]
+WantedBy=multi-user.target

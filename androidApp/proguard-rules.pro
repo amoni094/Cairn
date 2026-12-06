@@ -1,4 +1,4 @@
-# PrivacyMesh — keep crypto, JNA, Room, Hilt. Never keep logs of identifiers.
+# Cairn — keep crypto, JNA, Room, Hilt. Never keep logs of identifiers.
 
 -keep class com.sun.jna.** { *; }
 -keep class com.privacymesh.core.crypto.NaclBridge { *; }

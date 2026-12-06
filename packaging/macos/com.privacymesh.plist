@@ -6,7 +6,7 @@
     <string>com.privacymesh</string>
     <key>ProgramArguments</key>
     <array>
-        <string>/Applications/PrivacyMesh.app/Contents/MacOS/privacymesh</string>
+        <string>/Applications/Cairn.app/Contents/MacOS/cairn</string>
         <string>--headless</string>
     </array>
     <key>RunAtLoad</key>
@@ -14,8 +14,8 @@
     <key>KeepAlive</key>
     <true/>
     <key>StandardOutPath</key>
-    <string>/var/log/privacymesh.log</string>
+    <string>/var/log/cairn.log</string>
     <key>StandardErrorPath</key>
-    <string>/var/log/privacymesh.err</string>
+    <string>/var/log/cairn.err</string>
 </dict>
 </plist>

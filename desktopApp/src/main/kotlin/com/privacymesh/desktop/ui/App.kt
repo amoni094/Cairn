@@ -37,7 +37,7 @@ import org.koin.core.context.GlobalContext
  * Compose Desktop application window.
  * The tunnel control screen is the primary view; settings and advanced
  * routing config are reachable from there. Messaging UI has been removed —
- * PrivacyMesh is a protocol layer, not a messaging application.
+ * Cairn is a protocol layer, not a messaging application.
  */
 @Composable
 fun App(onClose: () -> Unit) {
@@ -121,7 +121,7 @@ fun App(onClose: () -> Unit) {
             }
             onClose()
         },
-        title = "PrivacyMesh",
+        title = "Cairn",
     ) {
         MaterialTheme {
             when (screen) {

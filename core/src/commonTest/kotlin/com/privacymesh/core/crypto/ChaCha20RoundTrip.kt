@@ -8,7 +8,7 @@ class ChaCha20RoundTrip {
     fun `chacha20 xor twice restores plaintext`() {
         val key = ByteArray(32) { it.toByte() }
         val nonce = ByteArray(12) { (it + 1).toByte() }
-        val plaintext = "privacy-mesh chacha round trip".encodeToByteArray()
+        val plaintext = "cairn chacha round trip".encodeToByteArray()
 
         val cipher = ChaCha20.xor(key, nonce, plaintext)
         val roundTrip = ChaCha20.xor(key, nonce, cipher)

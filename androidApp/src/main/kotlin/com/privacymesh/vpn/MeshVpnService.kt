@@ -314,7 +314,7 @@ class MeshVpnService : VpnService() {
         private const val DNS_ADDRESS = "10.13.37.1"
         private val DNS_IPV4 = byteArrayOf(10, 13, 37, 1)
         private const val MTU = 1500
-        private const val SESSION_NAME = "PrivacyMesh"
+        private const val SESSION_NAME = "Cairn"
         private const val READ_BUFFER_SIZE = 32767
         private const val NON_BLOCKING_IDLE_MS = 10L
         private const val EGRESS_CAPACITY = 64

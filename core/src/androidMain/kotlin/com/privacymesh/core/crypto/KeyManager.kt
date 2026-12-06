@@ -314,7 +314,7 @@ actual class KeyManager actual constructor(
     companion object {
         private const val TAG = "KeyManager"
         private const val ANDROID_KEYSTORE = "AndroidKeyStore"
-        private const val ALIAS_WRAP = "privacymesh_wrap"
+        private const val ALIAS_WRAP = "cairn_wrap"
         private const val TRANSFORMATION = "AES/GCM/NoPadding"
         private const val AES_KEY_BITS = 256
         private const val GCM_IV_BYTES = 12

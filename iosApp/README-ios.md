@@ -1,9 +1,9 @@
-# PrivacyMesh iOS
+# Cairn iOS
 
-Swift/CryptoKit reimplementation of the PrivacyMesh mix protocol for
+Swift/CryptoKit reimplementation of the Cairn mix protocol for
 `NEPacketTunnelProvider`. This is **not** a Kotlin Multiplatform port —
 Network Extension requires a native Swift target. Wire format matches
-`privacy-mesh-kmp` Kotlin core (`SphinxLayer.kt` and related).
+`cairn-kmp` Kotlin core (`SphinxLayer.kt` and related).
 
 ## Requirements
 
@@ -13,19 +13,19 @@ Network Extension requires a native Swift target. Wire format matches
 - Provisioning profile with `com.apple.developer.networking.networkextension`
   (`packet-tunnel-provider`)
 
-Simulator can compile the app and run `PrivacyMeshCore` unit tests. It
+Simulator can compile the app and run `CairnCore` unit tests. It
 **cannot** run a packet tunnel.
 
 ## Layout
 
 ```
 iosApp/
-  Package.swift              SPM: PrivacyMeshCore + PrivacyMeshTunnel
-  Sources/PrivacyMeshCore/   Sphinx v2, LXMF v2, X25519, HKDF, replay, announce
-  Sources/PrivacyMeshTunnel/ NEPacketTunnelProvider, MeshDaemon, BLE, Wi-Fi LAN
-  PrivacyMesh/               SwiftUI host app (NEVPNManager)
-  Tests/PrivacyMeshCoreTests
-  PrivacyMesh.xcodeproj
+  Package.swift              SPM: CairnCore + CairnTunnel
+  Sources/CairnCore/   Sphinx v2, LXMF v2, X25519, HKDF, replay, announce
+  Sources/CairnTunnel/ NEPacketTunnelProvider, MeshDaemon, BLE, Wi-Fi LAN
+  Cairn/               SwiftUI host app (NEVPNManager)
+  Tests/CairnCoreTests
+  Cairn.xcodeproj
 ```
 
 ## Build for simulator
@@ -45,7 +45,7 @@ make test
 
 Requires a paid Apple Developer account. In Xcode:
 
-1. Set your Team on both `PrivacyMesh` and `PrivacyMeshTunnel` targets.
+1. Set your Team on both `Cairn` and `CairnTunnel` targets.
 2. Enable the Network Extension capability (`packet-tunnel-provider`) on both.
 3. Replace `TEAM_ID_PLACEHOLDER` in `ExportOptions.plist`.
 4. Product → Run on a physical iPhone.
@@ -59,7 +59,7 @@ in unit tests; test the actual VPN on hardware.
 make archive && make ipa
 ```
 
-Share `build/PrivacyMesh.ipa` via AltStore, Sideloadly, or MDM.
+Share `build/Cairn.ipa` via AltStore, Sideloadly, or MDM.
 
 ## App Store / TestFlight
 
@@ -70,14 +70,14 @@ Share `build/PrivacyMesh.ipa` via AltStore, Sideloadly, or MDM.
 
 ## Entitlements
 
-`PrivacyMesh.entitlements` — `packet-tunnel-provider`.
+`Cairn.entitlements` — `packet-tunnel-provider`.
 
-`PrivacyMeshTunnel.entitlements` — same plus `com.apple.security.network.client`
+`CairnTunnel.entitlements` — same plus `com.apple.security.network.client`
 (and server, for the LAN UDP listener).
 
 ## BLE / Wi-Fi
 
-- BLE service UUID is RFC-4122 name-based from SHA-256(`privacymesh-ble-v1`)
+- BLE service UUID is RFC-4122 name-based from SHA-256(`cairn-ble-v1`)
   (`a568675b-7b35-5a4d-83f7-bbc2e489f0bb`). 448-byte Sphinx packets are
   fragmented over GATT write-without-response.
 - Wi-Fi LAN: UDP multicast `224.0.0.251:5353` for discovery, unicast UDP

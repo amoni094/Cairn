@@ -163,7 +163,7 @@ class DesktopTunnelManager(
  * @property socks5Enabled bind the no-root SOCKS5 listener
  */
 data class DesktopTunnelConfig(
-    val tunName: String = "pmesh0",
+    val tunName: String = "cairn0",
     val tunAddress: String = "10.13.37.1",
     val prefixLen: Int = 24,
     val mtu: Int = 1500,

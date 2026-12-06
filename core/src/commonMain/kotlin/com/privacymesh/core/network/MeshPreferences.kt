@@ -8,7 +8,7 @@ import kotlinx.coroutines.flow.Flow
  * Persisted routing profile and contribution toggles.
  * Contribution roles MUST default OFF (opt-in).
  *
- * Platform stores: Android DataStore, JVM properties file under ~/.config/privacymesh.
+ * Platform stores: Android DataStore, JVM properties file under ~/.config/cairn.
  */
 interface MeshPreferences {
     val profileFlow: Flow<RoutingProfile>

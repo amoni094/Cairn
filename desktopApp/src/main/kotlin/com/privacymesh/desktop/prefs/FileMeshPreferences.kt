@@ -102,7 +102,7 @@ class FileMeshPreferences(
 
     private fun store(props: Properties) {
         file.parentFile?.mkdirs()
-        file.outputStream().use { props.store(it, "privacy-mesh desktop") }
+        file.outputStream().use { props.store(it, "cairn desktop") }
     }
 
     companion object {

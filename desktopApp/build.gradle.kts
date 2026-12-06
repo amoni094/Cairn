@@ -24,18 +24,18 @@ compose.desktop {
 
         nativeDistributions {
             targetFormats(TargetFormat.Deb, TargetFormat.Rpm, TargetFormat.Dmg, TargetFormat.Msi)
-            packageName = "privacymesh"
+            packageName = "cairn"
             packageVersion = "0.1.0"
             description = "Sphinx onion-routed mesh VPN"
-            vendor = "PrivacyMesh"
+            vendor = "Cairn"
             val license = rootProject.file("LICENSE")
             if (license.exists()) {
                 licenseFile.set(license)
             }
 
             linux {
-                packageName = "privacymesh"
-                debMaintainer = "privacymesh@example.com"
+                packageName = "cairn"
+                debMaintainer = "cairn@example.com"
                 appCategory = "net"
                 iconFile.set(file("src/main/resources/icon.png"))
                 menuGroup = "Network"
@@ -49,8 +49,8 @@ compose.desktop {
                 packageVersion = "1.0.0"
             }
             windows {
-                packageName = "PrivacyMesh"
-                menuGroup = "PrivacyMesh"
+                packageName = "Cairn"
+                menuGroup = "Cairn"
                 shortcut = true
                 dirChooser = true
                 perUserInstall = false

@@ -14,5 +14,5 @@ dependencyResolutionManagement {
     }
 }
 
-rootProject.name = "privacy-mesh-kmp"
+rootProject.name = "cairn"
 include(":core", ":androidApp", ":desktopApp", ":tunnelCore", ":rendezvousServer")

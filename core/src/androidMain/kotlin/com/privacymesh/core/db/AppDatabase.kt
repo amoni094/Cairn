@@ -5,7 +5,7 @@ import com.privacymesh.core.db.dao.ConversationDao
 import com.privacymesh.core.db.dao.MessageDao
 import com.privacymesh.core.db.dao.PeerDao
 import com.privacymesh.core.db.dao.ReplayTagDao
-import com.privacymesh.core.db.room.PrivacyMeshRoom
+import com.privacymesh.core.db.room.CairnRoom
 import net.sqlcipher.database.SQLiteDatabase
 import net.sqlcipher.database.SupportFactory
 import java.io.File
@@ -18,7 +18,7 @@ actual class AppDatabase actual constructor(
     storagePath: String,
     passphrase: ByteArray,
 ) {
-    private val room: PrivacyMeshRoom
+    private val room: CairnRoom
     private val conversations: ConversationDao
     private val messages: MessageDao
     private val peers: PeerDao
@@ -34,9 +34,9 @@ actual class AppDatabase actual constructor(
         SQLiteDatabase.loadLibs(context)
         val factory = SupportFactory(passphrase.copyOf(), null, true)
         val dbFile = File(storagePath, DatabaseNames.FILE)
-        room = Room.databaseBuilder(context, PrivacyMeshRoom::class.java, dbFile.absolutePath)
+        room = Room.databaseBuilder(context, CairnRoom::class.java, dbFile.absolutePath)
             .openHelperFactory(factory)
-            .addMigrations(PrivacyMeshRoom.MIGRATION_1_2, PrivacyMeshRoom.MIGRATION_2_3)
+            .addMigrations(CairnRoom.MIGRATION_1_2, CairnRoom.MIGRATION_2_3)
             .build()
         conversations = AndroidConversationDao(room.conversationDao())
         messages = AndroidMessageDao(room.messageDao())

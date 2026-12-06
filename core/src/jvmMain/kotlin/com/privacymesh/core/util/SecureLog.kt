@@ -7,7 +7,7 @@ import org.slf4j.LoggerFactory
  * the message. This object does not attempt to redact — that is a caller duty.
  */
 actual object SecureLog {
-    private val logger = LoggerFactory.getLogger("PrivacyMesh")
+    private val logger = LoggerFactory.getLogger("Cairn")
 
     actual fun d(tag: String, message: () -> String) {
         if (logger.isDebugEnabled) {

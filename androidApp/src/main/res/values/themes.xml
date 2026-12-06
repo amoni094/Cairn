@@ -1,6 +1,6 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <style name="Theme.PrivacyMesh" parent="Theme.Material3.Dark.NoActionBar">
+    <style name="Theme.Cairn" parent="Theme.Material3.Dark.NoActionBar">
         <item name="android:statusBarColor">@color/mesh_bg</item>
         <item name="android:navigationBarColor">@color/mesh_bg</item>
         <item name="android:windowBackground">@color/mesh_bg</item>

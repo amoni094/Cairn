@@ -24,13 +24,13 @@ import com.privacymesh.ui.screens.RouteApprovalScreen
 import com.privacymesh.ui.screens.SettingsScreen
 
 import com.privacymesh.ui.screens.VpnScreen
-import com.privacymesh.ui.theme.PrivacyMeshTheme
+import com.privacymesh.ui.theme.CairnTheme
 import dagger.hilt.android.AndroidEntryPoint
 
 /**
  * Single-activity host. VPN tunnel control is the primary screen.
  * Settings, profile selection, and advanced routing config are
- * reachable from there. Messaging UI has been removed — PrivacyMesh is
+ * reachable from there. Messaging UI has been removed — Cairn is
  * a protocol layer, not a messaging application.
  */
 @AndroidEntryPoint
@@ -44,9 +44,9 @@ class MainActivity : ComponentActivity() {
         MeshDaemon.start(this)
         enableEdgeToEdge()
         setContent {
-            PrivacyMeshTheme {
+            CairnTheme {
                 Surface(modifier = Modifier.fillMaxSize()) {
-                    PrivacyMeshRoot()
+                    CairnRoot()
                 }
             }
         }
@@ -61,7 +61,7 @@ private object Routes {
 }
 
 @Composable
-private fun PrivacyMeshRoot() {
+private fun CairnRoot() {
     // Route-approval overlay is shown above the nav stack when a proposal arrives.
     // In production this would collect from a shared ViewModel; null = no pending proposal.
     var pendingProposal by rememberSaveable { mutableStateOf<RouteProposal?>(null) }

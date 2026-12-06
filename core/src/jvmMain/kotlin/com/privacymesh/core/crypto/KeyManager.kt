@@ -16,12 +16,12 @@ import kotlin.io.path.exists
 
 /**
  * JVM identity store. Secret keys live in a PKCS12 file at
- * `~/.config/privacymesh/keystore.p12` (mode 0600 on POSIX).
+ * `~/.config/cairn/keystore.p12` (mode 0600 on POSIX).
  *
  * The PKCS12 password is a 32-byte random secret stored in the OS keychain
  * (macOS Keychain, Linux libsecret, Windows Credential Manager). If the
  * keychain is unavailable, the secret is written to
- * `~/.config/privacymesh/master.key` (0600) and a warning is logged.
+ * `~/.config/cairn/master.key` (0600) and a warning is logged.
  */
 actual class KeyManager actual constructor(
     private val nacl: NaclBridge,
@@ -47,7 +47,7 @@ actual class KeyManager actual constructor(
 
     private fun defaultConfigDir(): String {
         val home = System.getProperty("user.home") ?: "."
-        return File(home, ".config/privacymesh").absolutePath
+        return File(home, ".config/cairn").absolutePath
     }
 
     private fun createOwnerOnlyFile(file: File) {

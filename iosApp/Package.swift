@@ -2,24 +2,24 @@
 import PackageDescription
 
 let package = Package(
-    name: "PrivacyMesh",
+    name: "Cairn",
     platforms: [.iOS(.v16)],
     products: [
-        .library(name: "PrivacyMeshCore", targets: ["PrivacyMeshCore"]),
-        .library(name: "PrivacyMeshTunnel", targets: ["PrivacyMeshTunnel"]),
+        .library(name: "CairnCore", targets: ["CairnCore"]),
+        .library(name: "CairnTunnel", targets: ["CairnTunnel"]),
     ],
     targets: [
         .target(
-            name: "PrivacyMeshCore",
-            path: "Sources/PrivacyMeshCore",
+            name: "CairnCore",
+            path: "Sources/CairnCore",
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
             ]
         ),
         .target(
-            name: "PrivacyMeshTunnel",
-            dependencies: ["PrivacyMeshCore"],
-            path: "Sources/PrivacyMeshTunnel",
+            name: "CairnTunnel",
+            dependencies: ["CairnCore"],
+            path: "Sources/CairnTunnel",
             exclude: ["Info.plist"],
             linkerSettings: [
                 .linkedFramework("NetworkExtension"),
@@ -29,9 +29,9 @@ let package = Package(
             ]
         ),
         .testTarget(
-            name: "PrivacyMeshCoreTests",
-            dependencies: ["PrivacyMeshCore"],
-            path: "Tests/PrivacyMeshCoreTests",
+            name: "CairnCoreTests",
+            dependencies: ["CairnCore"],
+            path: "Tests/CairnCoreTests",
             linkerSettings: [
                 .linkedLibrary("sqlite3"),
             ]
