@@ -1,5 +1,6 @@
 package com.cairn.desktop.tun
 
+import com.cairn.core.util.SecureLog
 import java.net.InetSocketAddress
 import java.nio.ByteBuffer
 import java.nio.channels.ClosedChannelException
@@ -55,7 +56,7 @@ class Socks5ProxyServer(
                 } catch (_: ClosedChannelException) {
                     break
                 } catch (e: Exception) {
-                    if (running.get()) println("Socks5ProxyServer: accept failed: ${e.message}")
+                    if (running.get()) SecureLog.d(TAG) { "accept failed" }
                     null
                 }
                 if (client == null) {
@@ -200,27 +201,16 @@ class Socks5ProxyServer(
     }
 
     companion object {
-        /** SOCKS protocol version. */
         const val VER = 0x05
-        /** No authentication required. */
         const val NO_AUTH = 0x00
-        /** No acceptable methods. */
         const val NO_ACCEPTABLE = 0xff
-        /** CONNECT command. */
         const val CMD_CONNECT = 0x01
-        /** Reserved byte, must be zero. */
         const val RSV = 0x00
-        /** IPv4 address type. */
         const val ATYP_IPV4 = 0x01
-        /** Domain name address type. */
         const val ATYP_DOMAIN = 0x03
-        /** Succeeded. */
         const val REP_SUCCESS = 0x00
-        /** General SOCKS server failure. */
         const val REP_GENERAL = 0x01
-        /** Command not supported. */
         const val REP_CMD_NOT_SUPPORTED = 0x07
-        /** Address type not supported. */
         const val REP_ATYP_NOT_SUPPORTED = 0x08
         const val MAX_CLIENTS = 64
         private const val READ_TIMEOUT_MS = 30_000

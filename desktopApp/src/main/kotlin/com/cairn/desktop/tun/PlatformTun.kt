@@ -1,5 +1,6 @@
 package com.cairn.desktop.tun
 
+import com.cairn.core.util.SecureLog
 import com.sun.jna.Library
 import com.sun.jna.Native
 import com.sun.jna.NativeLibrary
@@ -15,7 +16,7 @@ import java.net.InetAddress
  * OS-specific TUN allocator for the JVM desktop app.
  *
  * This module is JVM-only, so platform variants are a sealed hierarchy rather
- * than Kotlin `expect`/`actual`. [forCurrentOs] picks the implementation.
+ * than Kotlin `expect`/`actual`.
  */
 sealed class PlatformTun {
 
@@ -39,15 +40,13 @@ sealed class PlatformTun {
     open fun setMtu(handle: TunHandle, mtu: Int) {}
 
     companion object {
-        /**
-         * @return the TUN backend for `os.name` (Windows uses Wintun via JNA)
-         */
         fun forCurrentOs(): PlatformTun {
             val os = System.getProperty("os.name").orEmpty().lowercase()
             return when {
                 os.contains("linux") -> LinuxTun
                 os.contains("mac") || os.contains("darwin") -> MacosTun
-                else -> WindowsTun
+                os.contains("win") -> WindowsTun
+                else -> error("Unsupported OS for TUN: $os")
             }
         }
     }
@@ -60,6 +59,12 @@ sealed class PlatformTun {
  * @property name interface name (`cairn0`, `utun3`, `stub`, `error`)
  */
 data class TunHandle(val fd: Int, val name: String)
+
+private fun ipv4PrefixToMask(prefixLen: Int): String {
+    val bits = prefixLen.coerceIn(0, 32)
+    val mask = if (bits == 0) 0 else -1 shl (32 - bits)
+    return "${(mask ushr 24) and 0xff}.${(mask ushr 16) and 0xff}.${(mask ushr 8) and 0xff}.${mask and 0xff}"
+}
 
 /**
  * Linux `/dev/net/tun` allocator using JNA `ioctl(TUNSETIFF)`.
@@ -79,7 +84,7 @@ object LinuxTun : PlatformTun() {
     override fun open(name: String, address: String, prefixLen: Int, mtu: Int): TunHandle {
         val fd = libc.open(DEV_NET_TUN, O_RDWR)
         if (fd < 0) {
-            println("LinuxTun: open $DEV_NET_TUN failed (need root and tun kernel module)")
+            SecureLog.d(TAG) { "open /dev/net/tun failed (need root and tun kernel module)" }
             return TunHandle(-1, "error")
         }
         val ifreq = IfReq()
@@ -91,7 +96,7 @@ object LinuxTun : PlatformTun() {
         val rc = libc.ioctl(fd, TUNSETIFF, ifreq)
         ifreq.read()
         if (rc < 0) {
-            println("LinuxTun: TUNSETIFF failed for $name")
+            SecureLog.d(TAG) { "TUNSETIFF failed" }
             libc.close(fd)
             return TunHandle(-1, "error")
         }
@@ -109,7 +114,7 @@ object LinuxTun : PlatformTun() {
         runCatching {
             ProcessBuilder("ip", "link", "set", "dev", handle.name, "mtu", mtu.toString())
                 .redirectErrorStream(true).start().waitFor()
-        }.onFailure { println("LinuxTun: ip link set mtu failed: ${it.message}") }
+        }.onFailure { SecureLog.d(TAG) { "ip link set mtu failed" } }
     }
 
     /**
@@ -119,18 +124,18 @@ object LinuxTun : PlatformTun() {
     private fun configureIface(ifName: String, address: String, prefixLen: Int, mtu: Int) {
         val sock = libc.socket(AF_INET, SOCK_DGRAM, 0)
         if (sock < 0) {
-            println("LinuxTun: socket() for iface config failed")
+            SecureLog.d(TAG) { "socket() for iface config failed" }
             return
         }
         try {
             runCatching { setAddress(sock, ifName, address) }
-                .onFailure { println("LinuxTun: SIOCSIFADDR failed: ${it.message}") }
+                .onFailure { SecureLog.d(TAG) { "SIOCSIFADDR failed" } }
             runCatching { setNetmask(sock, ifName, prefixLen) }
-                .onFailure { println("LinuxTun: SIOCSIFNETMASK failed: ${it.message}") }
+                .onFailure { SecureLog.d(TAG) { "SIOCSIFNETMASK failed" } }
             runCatching { setMtu(sock, ifName, mtu) }
-                .onFailure { println("LinuxTun: SIOCSIFMTU failed: ${it.message}") }
+                .onFailure { SecureLog.d(TAG) { "SIOCSIFMTU failed" } }
             runCatching { bringUp(sock, ifName) }
-                .onFailure { println("LinuxTun: SIOCSIFFLAGS failed: ${it.message}") }
+                .onFailure { SecureLog.d(TAG) { "SIOCSIFFLAGS failed" } }
         } finally {
             libc.close(sock)
         }
@@ -141,7 +146,7 @@ object LinuxTun : PlatformTun() {
         req.setSockaddrIn(InetAddress.getByName(address).address)
         req.write()
         if (libc.ioctl(sock, SIOCSIFADDR, req) < 0) {
-            println("LinuxTun: SIOCSIFADDR ioctl returned error")
+            SecureLog.d(TAG) { "SIOCSIFADDR ioctl returned error" }
         }
     }
 
@@ -158,7 +163,7 @@ object LinuxTun : PlatformTun() {
         req.setSockaddrIn(bytes)
         req.write()
         if (libc.ioctl(sock, SIOCSIFNETMASK, req) < 0) {
-            println("LinuxTun: SIOCSIFNETMASK ioctl returned error")
+            SecureLog.d(TAG) { "SIOCSIFNETMASK ioctl returned error" }
         }
     }
 
@@ -167,7 +172,7 @@ object LinuxTun : PlatformTun() {
         req.setIntValue(mtu)
         req.write()
         if (libc.ioctl(sock, SIOCSIFMTU, req) < 0) {
-            println("LinuxTun: SIOCSIFMTU ioctl returned error")
+            SecureLog.d(TAG) { "SIOCSIFMTU ioctl returned error" }
         }
     }
 
@@ -181,7 +186,7 @@ object LinuxTun : PlatformTun() {
         set.setFlags(flags.toShort())
         set.write()
         if (libc.ioctl(sock, SIOCSIFFLAGS, set) < 0) {
-            println("LinuxTun: SIOCSIFFLAGS ioctl returned error")
+            SecureLog.d(TAG) { "SIOCSIFFLAGS ioctl returned error" }
         }
     }
 
@@ -262,6 +267,7 @@ object LinuxTun : PlatformTun() {
     private const val SIOCSIFMTU = 0x8922L
     private const val SIOCSIFFLAGS = 0x8914L
     private const val SIOCGIFFLAGS = 0x8913L
+    private const val TAG = "LinuxTun"
 }
 
 /**
@@ -284,6 +290,8 @@ internal object PosixLibC {
  * assigns address/MTU with `ifconfig` (best-effort; needs root or entitlement).
  */
 object MacosTun : PlatformTun() {
+    private const val TAG = "MacosTun"
+
     override fun open(name: String, address: String, prefixLen: Int, mtu: Int): TunHandle {
         var fd = -1
         var tunName = "error"
@@ -296,7 +304,7 @@ object MacosTun : PlatformTun() {
             }
         }
         if (fd < 0) {
-            println("MacosTun: could not open any /dev/utunN (need root or network entitlement)")
+            SecureLog.d(TAG) { "could not open any /dev/utunN (need root or network entitlement)" }
             return TunHandle(-1, "error")
         }
         configureIface(tunName, address, prefixLen, mtu)
@@ -312,26 +320,16 @@ object MacosTun : PlatformTun() {
         runCatching {
             ProcessBuilder("ifconfig", handle.name, "mtu", mtu.toString())
                 .redirectErrorStream(true).start().waitFor()
-        }.onFailure { println("MacosTun: ifconfig mtu failed: ${it.message}") }
+        }.onFailure { SecureLog.d(TAG) { "ifconfig mtu failed" } }
     }
 
     private fun configureIface(ifName: String, address: String, prefixLen: Int, mtu: Int) {
-        val mask = prefixLenToMask(prefixLen)
+        val mask = ipv4PrefixToMask(prefixLen)
         runCatching {
             ProcessBuilder("ifconfig", ifName, address, address, "netmask", mask,
                 "mtu", mtu.toString(), "up")
                 .redirectErrorStream(true).start().waitFor()
-        }.onFailure { println("MacosTun: ifconfig failed: $it") }
-    }
-
-    private fun prefixLenToMask(prefixLen: Int): String {
-        val bits = prefixLen.coerceIn(0, 32)
-        val n = if (bits == 0) 0 else -1 shl (32 - bits)
-        val b0 = (n ushr 24) and 0xff
-        val b1 = (n ushr 16) and 0xff
-        val b2 = (n ushr 8) and 0xff
-        val b3 = n and 0xff
-        return "$b0.$b1.$b2.$b3"
+        }.onFailure { SecureLog.d(TAG) { "ifconfig failed" } }
     }
 }
 
@@ -345,6 +343,8 @@ object MacosTun : PlatformTun() {
  * setup fails. [TunHandle.fd] is a [SessionRegistry] index, not a Win32 HANDLE.
  */
 object WindowsTun : PlatformTun() {
+    private const val TAG = "WindowsTun"
+
     /** JNA mapping of the Wintun userspace API in `wintun.dll`. */
     interface WintunLib : Library {
         fun WintunCreateAdapter(name: WString, tunnelType: WString, requestedGUID: Pointer?): Pointer?
@@ -380,7 +380,7 @@ object WindowsTun : PlatformTun() {
             resolveWintunSearchPath()
             Native.load("wintun", WintunLib::class.java).also { lib = it }
         } catch (e: UnsatisfiedLinkError) {
-            println("WindowsTun: wintun.dll not found. Download from https://www.wintun.net/ and place in PATH or the app directory.")
+            SecureLog.d(TAG) { "wintun.dll not found. Download from https://www.wintun.net/ and place in PATH or the app directory." }
             null
         }
     }
@@ -436,13 +436,13 @@ object WindowsTun : PlatformTun() {
         val adapter = wintun.WintunOpenAdapter(wName)
             ?: wintun.WintunCreateAdapter(wName, WString(TUNNEL_TYPE), null)
             ?: run {
-                println("WindowsTun: failed to create or open adapter '$name'")
+                SecureLog.d(TAG) { "failed to create or open adapter" }
                 return TunHandle(-1, "error")
             }
         val capacity = DEFAULT_RING_CAPACITY.coerceIn(WINTUN_MIN_RING_CAPACITY, WINTUN_MAX_RING_CAPACITY)
         val session = wintun.WintunStartSession(adapter, capacity)
             ?: run {
-                println("WindowsTun: WintunStartSession failed for '$name'")
+                SecureLog.d(TAG) { "WintunStartSession failed" }
                 wintun.WintunCloseAdapter(adapter)
                 return TunHandle(-1, "error")
             }
@@ -462,7 +462,7 @@ object WindowsTun : PlatformTun() {
                 "netsh", "interface", "ipv4", "set", "subinterface",
                 handle.name, "mtu=$mtu", "store=persistent",
             ).redirectErrorStream(true).start().waitFor()
-        }.onFailure { println("WindowsTun: netsh MTU config failed: ${it.message}") }
+        }.onFailure { SecureLog.d(TAG) { "netsh MTU config failed" } }
     }
 
     /**
@@ -498,24 +498,18 @@ object WindowsTun : PlatformTun() {
         // netsh interface ip set address — requires admin. Best-effort.
         runCatching {
             ProcessBuilder("netsh", "interface", "ip", "set", "address",
-                "name=$name", "static", address, prefixLenToMask(prefixLen))
+                "name=$name", "static", address, ipv4PrefixToMask(prefixLen))
                 .redirectErrorStream(true)
                 .start()
                 .waitFor()
-        }.onFailure { println("WindowsTun: netsh address config failed: ${it.message}") }
+        }.onFailure { SecureLog.d(TAG) { "netsh address config failed" } }
         runCatching {
             ProcessBuilder("netsh", "interface", "ipv4", "set", "subinterface",
                 name, "mtu=$mtu", "store=persistent")
                 .redirectErrorStream(true)
                 .start()
                 .waitFor()
-        }.onFailure { println("WindowsTun: netsh MTU config failed: ${it.message}") }
-    }
-
-    private fun prefixLenToMask(prefixLen: Int): String {
-        val bits = prefixLen.coerceIn(0, 32)
-        val mask = if (bits == 0) 0 else -1 shl (32 - bits)
-        return "${(mask ushr 24) and 0xff}.${(mask ushr 16) and 0xff}.${(mask ushr 8) and 0xff}.${mask and 0xff}"
+        }.onFailure { SecureLog.d(TAG) { "netsh MTU config failed" } }
     }
 }
 

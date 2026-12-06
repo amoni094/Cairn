@@ -9,6 +9,7 @@ import com.cairn.core.network.ReticulumBridge
 import com.cairn.core.routing.PathSelector
 import com.cairn.core.routing.LoopProbeTracker
 import com.cairn.core.routing.RoutingProfile
+import com.cairn.core.routing.toCandidate
 import com.cairn.core.util.AppResult
 import com.cairn.core.util.SecureLog
 import javax.inject.Inject
@@ -213,15 +214,10 @@ class DraftQueue @Inject constructor(
 
     private suspend fun wrapMaxPrivacy(id: Long, wire: ByteArray, destinationMeshId: ByteArray): ByteArray? {
         val candidates = tracker.mixSet().map { peer ->
-            PathSelector.CandidateHop(
-                peer = peer,
-                inboundBearer = peer.inboundBearer,
-                estimatedRttMs = loopProbes.rttP99Ms(peer.meshId),
+            peer.toCandidate(
+                rttP99Ms = loopProbes.rttP99Ms(peer.meshId),
                 loopFailRate = loopProbes.failRate(peer.meshId),
-                geographicRegion = peer.jurisdiction ?: UNKNOWN_REGION,
-                rfNeighbourhood = peer.rfNeighbourhood,
-                inviteLineage = peer.inviteLineage,
-                loopMetricsSampled = loopProbes.hasSamplesFor(peer.meshId),
+                sampled = loopProbes.hasSamplesFor(peer.meshId),
             )
         }
         val path = pathSelector.select(
@@ -277,7 +273,6 @@ class DraftQueue @Inject constructor(
         const val TAG = "DraftQueue"
         const val MAX_QUEUED = 500
         const val TTL_MS = 7L * 24 * 3600 * 1000
-        const val UNKNOWN_REGION = "UN"
 
         /**
          * hop[i] forwards to hop[i+1]; last hop forwards to the LXMF recipient.

@@ -7,6 +7,7 @@ import com.cairn.core.messaging.LxmfSealedEnvelope
 import com.cairn.core.messaging.SphinxEgress
 import com.cairn.core.routing.PathSelector
 import com.cairn.core.routing.RoutingProfile
+import com.cairn.core.routing.toCandidate
 import com.cairn.core.util.AppResult
 import com.cairn.core.util.wipe
 import java.security.SecureRandom
@@ -175,16 +176,7 @@ class DummyPartnerEmitter @Inject constructor(
 
             val mixes = tracker.mixSet()
             val candidates = mixes.map { peer ->
-                PathSelector.CandidateHop(
-                    peer = peer,
-                    inboundBearer = peer.inboundBearer,
-                    estimatedRttMs = 50L,
-                    loopFailRate = 0.0,
-                    geographicRegion = peer.jurisdiction ?: "CH",
-                    rfNeighbourhood = peer.rfNeighbourhood,
-                    inviteLineage = peer.inviteLineage,
-                    loopMetricsSampled = false,
-                )
+                peer.toCandidate(rttP99Ms = 50L, loopFailRate = 0.0, sampled = false)
             }
             val path = pathSelector.select(profile = profile, candidates = candidates)
             val hops = when (path) {
@@ -243,7 +235,6 @@ class DummyPartnerEmitter @Inject constructor(
         const val QUEUE_CAP = 32
         const val PAD_BUCKET_MIN = 32
         const val PAD_BUCKET_MAX = 96
-        const val UNKNOWN_REGION = "UN"
 
         /** Infer LXMF pad bucket from a v2 sealed wire (version+eph+nonce+tag+padded). */
         internal fun padBucketForWire(wire: ByteArray): Int {

@@ -7,6 +7,7 @@ import com.cairn.core.network.MixCapableTracker
 import com.cairn.core.routing.LoopProbeTracker
 import com.cairn.core.routing.PathSelector
 import com.cairn.core.routing.RoutingProfile
+import com.cairn.core.routing.toCandidate
 import com.cairn.core.util.AppResult
 import com.cairn.core.util.SecureLog
 import com.cairn.core.util.wipe
@@ -52,15 +53,10 @@ object SphinxEgress {
             return
         }
         val candidates = peers.map { peer ->
-            PathSelector.CandidateHop(
-                peer = peer,
-                inboundBearer = peer.inboundBearer,
-                estimatedRttMs = loopProbes.rttP99Ms(peer.meshId),
+            peer.toCandidate(
+                rttP99Ms = loopProbes.rttP99Ms(peer.meshId),
                 loopFailRate = loopProbes.failRate(peer.meshId),
-                geographicRegion = peer.jurisdiction ?: UNKNOWN_REGION,
-                rfNeighbourhood = peer.rfNeighbourhood,
-                inviteLineage = peer.inviteLineage,
-                loopMetricsSampled = loopProbes.hasSamplesFor(peer.meshId),
+                sampled = loopProbes.hasSamplesFor(peer.meshId),
             )
         }
         val path = pathSelector.select(
@@ -109,6 +105,4 @@ object SphinxEgress {
             ourMeshId.wipe()
         }
     }
-
-    private const val UNKNOWN_REGION = "UN"
 }

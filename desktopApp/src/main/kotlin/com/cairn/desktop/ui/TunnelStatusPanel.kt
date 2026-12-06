@@ -31,16 +31,7 @@ private val ColorStarting = Color(0xFFFFC107)
 private val ColorStopped = Color(0xFF9E9E9E)
 private val ColorError = Color(0xFFF44336)
 
-/**
- * Full-width status panel: indicator dot, label, address info, on/off toggle,
- * and a Settings button. Auto-starts on launch; users toggle here if needed.
- *
- * @param status current tunnel state
- * @param config addresses shown in the panel
- * @param onStart called when the toggle is turned on
- * @param onStop called when the toggle is turned off
- * @param onOpenSettings opens the settings screen (always shown)
- */
+/** Auto-starts on launch; users toggle here if needed. */
 @Composable
 fun TunnelStatusPanel(
     status: TunnelStatus,
@@ -63,7 +54,6 @@ fun TunnelStatusPanel(
             .padding(24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        // Status indicator
         Box(
             Modifier
                 .size(80.dp)
@@ -101,7 +91,6 @@ fun TunnelStatusPanel(
 
         Spacer(Modifier.height(24.dp))
 
-        // Single toggle
         Switch(
             checked = isActive,
             onCheckedChange = { on -> if (on) onStart() else onStop() },

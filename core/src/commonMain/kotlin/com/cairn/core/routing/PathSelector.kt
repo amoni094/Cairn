@@ -356,3 +356,18 @@ class PathSelector @Inject constructor(
         const val FAILURE_ROUTE_REJECTED = "route rejected or timed out — message queued"
     }
 }
+
+fun MixCapablePeer.toCandidate(
+    rttP99Ms: Long,
+    loopFailRate: Double,
+    sampled: Boolean,
+): PathSelector.CandidateHop = PathSelector.CandidateHop(
+    peer = this,
+    inboundBearer = inboundBearer,
+    estimatedRttMs = rttP99Ms,
+    loopFailRate = loopFailRate,
+    geographicRegion = jurisdiction ?: "UN",
+    rfNeighbourhood = rfNeighbourhood,
+    inviteLineage = inviteLineage,
+    loopMetricsSampled = sampled,
+)

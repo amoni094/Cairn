@@ -62,15 +62,10 @@ class LoopProbeDispatcher @Inject constructor(
             val peers = tracker.mixSet()
             if (peers.size < SphinxLayer.HOPS) return
             val candidates = peers.map { peer ->
-                PathSelector.CandidateHop(
-                    peer = peer,
-                    inboundBearer = peer.inboundBearer,
-                    estimatedRttMs = loopProbes.rttP99Ms(peer.meshId),
+                peer.toCandidate(
+                    rttP99Ms = loopProbes.rttP99Ms(peer.meshId),
                     loopFailRate = loopProbes.failRate(peer.meshId),
-                    geographicRegion = peer.jurisdiction ?: UNKNOWN_REGION,
-                    rfNeighbourhood = peer.rfNeighbourhood,
-                    inviteLineage = peer.inviteLineage,
-                    loopMetricsSampled = loopProbes.hasSamplesFor(peer.meshId),
+                    sampled = loopProbes.hasSamplesFor(peer.meshId),
                 )
             }
             val path = pathSelector.select(
@@ -135,7 +130,6 @@ class LoopProbeDispatcher @Inject constructor(
     companion object {
         const val TAG = "LoopProbe"
         const val INTERVAL_MS = 60_000L
-        const val UNKNOWN_REGION = "UN"
         val MAGIC_0: Byte = 0x4C
         val MAGIC_1: Byte = 0x50
         const val NONCE_LEN = 16
