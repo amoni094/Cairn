@@ -103,7 +103,7 @@ class Socks5ProxyServer(
             writeFully(client, successReply())
             onConnect(target.first, target.second, client)
         } catch (e: Exception) {
-            println("Socks5ProxyServer: client error: ${e.message}")
+            SecureLog.d(TAG) { "client error" }
         } finally {
             runCatching { client.close() }
         }
@@ -114,7 +114,7 @@ class Socks5ProxyServer(
         val ver = header[0].toInt() and 0xff
         val nmethods = header[1].toInt() and 0xff
         if (ver != VER) {
-            println("Socks5ProxyServer: bad version $ver")
+            SecureLog.d(TAG) { "bad version" }
             return null
         }
         val methods = if (nmethods == 0) ByteArray(0) else readFully(client, nmethods) ?: return null
@@ -215,5 +215,6 @@ class Socks5ProxyServer(
         const val MAX_CLIENTS = 64
         private const val READ_TIMEOUT_MS = 30_000
         private const val ACCEPT_POLL_MS = 20L
+        private const val TAG = "Socks5ProxyServer"
     }
 }

@@ -62,6 +62,5 @@ compose.desktop {
 }
 
 kotlin {
-    // Host only has JDK 21 (see Wave 1 build env); 17 bytecode is still emitted by KGP defaults.
     jvmToolchain(21)
 }

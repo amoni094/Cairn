@@ -46,7 +46,6 @@ import kotlinx.coroutines.withContext
  * System [VpnService] that intercepts device IPv4 traffic and feeds it to
  * [MeshTunnelEngine]. DNS queries to [DNS_ADDRESS] are answered NXDOMAIN
  * in-process (no leak to the real resolver).
- * TODO: Wire to mesh-aware resolver when available.
  */
 @AndroidEntryPoint
 class MeshVpnService : VpnService() {
@@ -66,7 +65,6 @@ class MeshVpnService : VpnService() {
     private var tunFd: ParcelFileDescriptor? = null
     private var pumpJob: Job? = null
     private var egressJob: Job? = null
-    @Volatile private var loggedDnsStub = false
 
     override fun onCreate() {
         super.onCreate()
@@ -128,28 +126,34 @@ class MeshVpnService : VpnService() {
             stopSelf()
             return
         }
-        val pfd = runCatching { buildTun() }.getOrNull()
-        if (pfd == null) {
-            SecureLog.w(TAG, "establish() returned null")
-            VpnStateStore.write(this, VpnState.DISCONNECTED)
-            stopSelf()
-            return
+        scope.launch {
+            val pfd = runCatching { buildTun() }.getOrNull()
+            if (pfd == null) {
+                SecureLog.w(TAG, "establish() returned null")
+                VpnStateStore.write(this@MeshVpnService, VpnState.DISCONNECTED)
+                stopSelf()
+                return@launch
+            }
+            if (tunFd != null) {
+                runCatching { pfd.close() }
+                return@launch
+            }
+            val liveEngine = MeshTunnelEngine(
+                scope = scope,
+                profile = preferences.cachedProfile,
+                bearerManager = bearers,
+                pathSelector = pathSelector,
+            )
+            engine = liveEngine
+            tunFd = pfd
+            pumpJob = scope.launch { runPumps(pfd, liveEngine) }
+            VpnStateStore.write(this@MeshVpnService, VpnState.CONNECTED)
+            updateNotification(preferences.cachedProfile)
+            bearers.refresh()
         }
-        val liveEngine = MeshTunnelEngine(
-            scope = scope,
-            profile = preferences.cachedProfile,
-            bearerManager = bearers,
-            pathSelector = pathSelector,
-        )
-        engine = liveEngine
-        tunFd = pfd
-        pumpJob = scope.launch { runPumps(pfd, liveEngine) }
-        VpnStateStore.write(this, VpnState.CONNECTED)
-        updateNotification(preferences.cachedProfile)
-        bearers.refresh()
     }
 
-    private fun buildTun(): ParcelFileDescriptor? {
+    private suspend fun buildTun(): ParcelFileDescriptor? {
         val builder = Builder()
             .addAddress(TUN_ADDRESS, TUN_PREFIX_LEN)
             .addRoute(ROUTE_ALL, ROUTE_ALL_PREFIX)
@@ -163,7 +167,7 @@ class MeshVpnService : VpnService() {
             )
             .setSession(SESSION_NAME)
             .setBlocking(false)
-        return builder.establish()
+        return withContext(Dispatchers.IO) { builder.establish() }
     }
 
     private suspend fun runPumps(pfd: ParcelFileDescriptor, liveEngine: MeshTunnelEngine) {
@@ -219,10 +223,6 @@ class MeshVpnService : VpnService() {
                         val pkt = buffer.copyOf(n)
                         val dnsReply = DnsNxdomainStub.replyIfQuery(pkt, DNS_IPV4)
                         if (dnsReply != null) {
-                            if (!loggedDnsStub) {
-                                loggedDnsStub = true
-                                SecureLog.w(TAG, "TODO: Wire to mesh-aware resolver when available")
-                            }
                             runCatching { liveEngine.tunWriter?.write(dnsReply) }
                             continue
                         }

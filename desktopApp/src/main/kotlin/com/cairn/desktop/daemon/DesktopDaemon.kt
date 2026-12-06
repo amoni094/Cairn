@@ -23,7 +23,6 @@ import com.cairn.core.routing.RoutingTable
 import com.cairn.core.util.AppResult
 import com.cairn.core.util.SecureLog
 import com.cairn.core.util.wipe
-import com.cairn.desktop.bootstrap.BootstrapClient
 import io.ktor.client.HttpClient
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
@@ -54,7 +53,6 @@ class DesktopDaemon(
     private val coverTraffic: CoverTrafficEmitter,
     private val preferences: MeshPreferences,
     private val tracker: MixCapableTracker,
-    private val bootstrapClient: BootstrapClient? = null,
     private val torAvailability: TorAvailability = JvmTorAvailability(),
 ) {
     private var scope: CoroutineScope? = null
@@ -82,17 +80,6 @@ class DesktopDaemon(
                 draftQueue.warmup()
                 started.wireInbound()
                 bearers.startAll()
-                bootstrapClient?.let { client ->
-                    runCatching {
-                        val pub = when (val r = keys.identityPublicKey()) {
-                            is AppResult.Success -> r.value
-                            is AppResult.Failure -> error(r.message)
-                        }
-                        client.register(pub)
-                        val foundPeers = client.queryPeers()
-                        SecureLog.i(TAG) { "bootstrap: found ${foundPeers.size} peers" }
-                    }.onFailure { SecureLog.w(TAG, "bootstrap contact failed") }
-                }
                 reticulum.announce()
                 delay(Random.nextLong(500, 2_000))
                 bearers.onBearerUp = { started.launch { draftQueue.flushQueued() } }

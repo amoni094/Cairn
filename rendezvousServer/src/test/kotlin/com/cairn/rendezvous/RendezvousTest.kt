@@ -62,7 +62,7 @@ class RendezvousTest {
     }
 
     @Test
-    fun `stale peer is pruned`() = testApplication {
+    fun `client stale ts does not expire peer`() = testApplication {
         application { module() }
         val meshId = "deadbeef00112233445566778899aabb"
         val staleTs = System.currentTimeMillis() - PeerStore.TTL_MS - 1_000
@@ -70,7 +70,21 @@ class RendezvousTest {
         val body = client.get("/peers") {
             header(HttpHeaders.Authorization, "Bearer $token")
         }.bodyAsText()
-        assertFalse(body.contains(meshId))
+        assertTrue(body.contains(meshId))
+    }
+
+    @Test
+    fun `server prune expires after TTL`() {
+        val store = PeerStore()
+        val meshId = "deadbeef00112233445566778899aabb"
+        val token = store.tryRegister(
+            PeerRecord(meshId = meshId, addresses = listOf("10.0.0.1:5555"), ts = 1L),
+        )
+        requireNotNull(token)
+        assertEquals(1, store.size())
+        store.prune(System.currentTimeMillis() + PeerStore.TTL_MS + 1_000)
+        assertEquals(0, store.size())
+        assertFalse(store.tokenValid(token))
     }
 
     @Test

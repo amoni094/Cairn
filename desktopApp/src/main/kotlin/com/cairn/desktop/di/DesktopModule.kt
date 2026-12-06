@@ -30,7 +30,6 @@ import com.cairn.core.util.AppResult
 import com.cairn.core.util.wipe
 import com.cairn.desktop.bearers.TcpBearerManager
 import com.cairn.desktop.bearers.TorBearerManager
-import com.cairn.desktop.bootstrap.BootstrapClient
 import com.cairn.desktop.daemon.DesktopDaemon
 import com.cairn.desktop.prefs.FileMeshPreferences
 import com.cairn.desktop.tun.DesktopTunnelConfig
@@ -90,8 +89,7 @@ object DesktopModule {
         }
         single { InboundPacketHandler(get(), get(), get(), get(), get(), get()) }
         single { CoverTrafficEmitter(get(), get(), get(), get(), get()) }
-        single<BootstrapClient?> { null } // disabled by default; set serverHost to enable
-        single { DesktopDaemon(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+        single { DesktopDaemon(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
         single {
             DesktopTunnelManager(
                 config = DesktopTunnelConfig(),

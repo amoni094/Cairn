@@ -3,6 +3,7 @@ package com.cairn.desktop.tun
 import com.cairn.core.network.MeshPreferences
 import com.cairn.core.routing.RoutingProfile
 import com.cairn.core.util.AppResult
+import com.cairn.core.util.SecureLog
 import com.cairn.desktop.daemon.DesktopDaemon
 import com.cairn.tunnel.TunnelConfig
 import java.util.concurrent.atomic.AtomicBoolean
@@ -78,7 +79,7 @@ class DesktopTunnelManager(
                 }
             }
         } else {
-            println("DesktopTunnelManager: TUN unavailable (${tun.name}); continuing without system-wide capture")
+            SecureLog.d(TAG) { "TUN unavailable; continuing without system-wide capture" }
         }
 
         var socksOk = false
@@ -86,8 +87,8 @@ class DesktopTunnelManager(
             val proxy = Socks5ProxyServer(port = config.socks5Port)
             socks = proxy
             runCatching {
-                proxy.start(scope) { host, port, channel ->
-                    println("DesktopTunnelManager: SOCKS5 CONNECT $host:$port")
+                proxy.start(scope) { _, _, channel ->
+                    SecureLog.d(TAG) { "SOCKS5 CONNECT" }
                     // Hold the client until it disconnects; mesh TCP mapping is later.
                     withContext(Dispatchers.IO) {
                         val buf = java.nio.ByteBuffer.allocate(8192)
@@ -99,7 +100,7 @@ class DesktopTunnelManager(
                 }
                 socksOk = true
             }.onFailure {
-                println("DesktopTunnelManager: SOCKS5 bind failed: ${it.message}")
+                SecureLog.d(TAG) { "SOCKS5 bind failed" }
                 socks = null
             }
         }
@@ -147,7 +148,7 @@ class DesktopTunnelManager(
                 PosixLibC.INSTANCE.write(h.fd, packet, packet.size)
             }
         } catch (t: Throwable) {
-            println("DesktopTunnelManager: TUN write failed: ${t.message}")
+            SecureLog.d(TAG) { "TUN write failed" }
         }
     }
 }
@@ -170,3 +171,5 @@ data class DesktopTunnelConfig(
     val socks5Port: Int = 1080,
     val socks5Enabled: Boolean = true,
 )
+
+private const val TAG = "DesktopTunnelManager"

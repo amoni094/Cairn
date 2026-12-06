@@ -115,7 +115,6 @@ dependencies {
     implementation(libs.jna)
     implementation(libs.security.crypto)
     implementation(libs.androidx.datastore.preferences)
-    implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.material)
 
     testImplementation(libs.junit)
