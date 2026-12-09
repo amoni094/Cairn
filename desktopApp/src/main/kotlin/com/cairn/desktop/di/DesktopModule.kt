@@ -30,6 +30,7 @@ import com.cairn.core.util.AppResult
 import com.cairn.core.util.wipe
 import com.cairn.desktop.bearers.TcpBearerManager
 import com.cairn.desktop.bearers.TorBearerManager
+import com.cairn.desktop.bearers.LoraBearerManager
 import com.cairn.desktop.daemon.DesktopDaemon
 import com.cairn.desktop.prefs.FileMeshPreferences
 import com.cairn.desktop.tun.DesktopTunnelConfig
@@ -79,17 +80,18 @@ object DesktopModule {
         single { TcpBearerManager() }
         single<TorAvailability> { JvmTorAvailability() }
         single { TorBearerManager(get()) }
+        single { LoraBearerManager.create() }
         single {
             val prefs = get<MeshPreferences>()
             BearerManager(
-                listOf(get<TcpBearerManager>(), get<TorBearerManager>()),
+                listOf(get<TcpBearerManager>(), get<TorBearerManager>(), get<LoraBearerManager>()),
                 profileProvider = { prefs.cachedProfile },
                 torAvailability = get(),
             )
         }
         single { InboundPacketHandler(get(), get(), get(), get(), get(), get()) }
         single { CoverTrafficEmitter(get(), get(), get(), get(), get()) }
-        single { DesktopDaemon(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
+        single { DesktopDaemon(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), loraBearerManager = get()) }
         single {
             DesktopTunnelManager(
                 config = DesktopTunnelConfig(),

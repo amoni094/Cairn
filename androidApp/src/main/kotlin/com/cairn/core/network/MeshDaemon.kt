@@ -21,6 +21,7 @@ import com.cairn.core.db.AppDatabase
 import com.cairn.core.messaging.DraftQueue
 import com.cairn.core.routing.LoopProbeDispatcher
 import com.cairn.core.network.bearers.BleBearerManager
+import com.cairn.core.network.bearers.LoraBearerManager
 import com.cairn.core.routing.BearerType
 import com.cairn.core.routing.RoutingProfile
 import com.cairn.core.routing.RoutingProfileState
@@ -62,6 +63,7 @@ class MeshDaemon : Service() {
     @Inject lateinit var coverTraffic: CoverTrafficEmitter
     @Inject lateinit var tracker: MixCapableTracker
     @Inject lateinit var torAvailability: TorAvailability
+    @Inject lateinit var loraBearerManager: LoraBearerManager
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private var rendezvousHttp: HttpClient? = null
@@ -153,6 +155,11 @@ class MeshDaemon : Service() {
                 replayCache.warmup()
                 draftQueue.warmup()
                 wireInbound()
+                // Pass mesh identity to LoRa bearer so it can set its AT+ADDRESS
+                val meshIdResult = keyManager.meshId()
+                if (meshIdResult is com.cairn.core.util.AppResult.Success) {
+                    loraBearerManager.configure(meshIdResult.value)
+                }
                 bearers.startAll()
                 reticulum.announce()
                 delay(Random.nextLong(500, 2_000))
@@ -322,6 +329,11 @@ class MeshDaemon : Service() {
         val result = keyManager.rotateIdentity()
         if (result is AppResult.Success) {
             sendSignedAnnounce()
+            // Re-derive LoRa AT address for the new mesh identity
+            val meshIdResult = keyManager.meshId()
+            if (meshIdResult is AppResult.Success) {
+                loraBearerManager.configure(meshIdResult.value)
+            }
         }
         return result
     }

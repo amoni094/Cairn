@@ -6,7 +6,7 @@ Cairn is **beta / experimental**. Do not rely on it as your sole means of commun
 
 Cairn is a serverless privacy-preserving transport protocol (Kotlin Multiplatform + a parallel Swift iOS stack). It is not a messaging application. It is a protocol and transport layer, analogous to a VPN, that applications can use as a network backend.
 
-There is no central Cairn infrastructure to compel. Devices communicate over Bluetooth Low Energy, Wi-Fi Direct, local Wi-Fi, LoRa radio (routing enum only), and Tor.
+There is no central Cairn infrastructure to compel. Devices communicate over Bluetooth Low Energy, Wi-Fi Direct, local Wi-Fi, LoRa radio (USB-serial AT and Linux SPI/SX1276), and Tor.
 
 **What it protects (Max Privacy only, at the mix layer):**
 
@@ -22,7 +22,7 @@ There is no central Cairn infrastructure to compel. Devices communicate over Blu
 - Reachability metadata on **Internet-down relay**: the relay sees mesh ID and destination host:port. Reachability tool, not an anonymity tool.
 - The fact that you use the app on **Balanced**: sealed LXMF content; ISP can still see that you use the app.
 - Peer-record authenticity at a rendezvous server: no end-to-end authentication of peer records. Self-host it; do not treat a public instance as trusted.
-- LoRa radio paths: `BearerType.LORA` is used in path scoring. No USB/serial driver on any platform yet.
+- LoRa radio paths: `BearerType.LORA` with USB-serial AT command driver (RYLR998) on Android via USB OTG; USB-serial or SPI (SX1276/SX1278) on desktop Linux. Fragments Sphinx WIRE_LEN 448 B into 100-byte binary (200 hex char) on-air chunks. RAK811 AT dialect not yet implemented.
 
 ## 2. Assets
 
@@ -103,7 +103,7 @@ ChaCha20 as SPRP (XOR mode) is **not** ChaCha20-Poly1305 AEAD. Confidentiality o
 | **Wi-Fi Direct** | ~100–200 m; Android only | Group-owner / P2P MITM, peer impersonation, traffic observation on the P2P LAN | iOS has no Wi-Fi Direct. Trust is proximity, not authenticated pairing described here |
 | **Wi-Fi LAN (mDNS / NSD)** | Local network; Android NSD; iOS UDP multicast + unicast; desktop TCP LAN | mDNS/NSD enumeration of `_`service names and peer addresses | Desktop data plane currently **loopback-only** — discovered peers are not reachable yet, which limits LAN data-plane attack surface and also limits LAN usefulness |
 | **Tor** | Global; probe local SOCKS **9050 then 9150** (never this app’s inbound `:1080`) | Bridge/guard blocking; local Tor down | Max Privacy: WAN send **fail-closes** if Tor is down. Balanced: Tor allowed (fail-over order Tor → internet → Wi-Fi LAN → BLE → Wi-Fi Direct). Internet-down relay: Tor **off** |
-| **LoRa** | 1–15 km modelled | N/A as a shipped bearer | `BearerType.LORA` is used in path scoring. **No USB/serial driver on any platform yet.** Do not treat LoRa as a confidentiality or availability control |
+| LoRa | 1–15 km | USB-serial AT (RYLR998/RAK811) on Android; USB-serial or SPI (SX1276/SX1278) on desktop Linux | `BearerType.LORA`. Sphinx frames fragmented to 220-byte on-air chunks. LoRa-only paths score best on compellability (0.1). |
 
 ## 8. Routing profile threat matrix
 
@@ -125,7 +125,7 @@ Balanced fail-over order in `BearerManager.send` is Tor → internet → Wi-Fi L
 
 - **Endpoint compromise.** Sphinx does not protect decrypted content on a compromised endpoint.
 - **Application-layer security.** Hardware-backed keys, ephemeral plaintext, and no disk caching are the responsibility of applications built on Cairn, not of `:core` / `:tunnelCore`.
-- **LoRa.** Routing enum only. No USB/serial bearer implementation; platform drivers are not bundled. Not shipped.
+- **LoRa.** Shipped: USB-serial AT (RYLR998/RAK811) on Android via USB OTG; USB-serial or Linux SPI (SX1276/SX1278) on desktop. Sphinx WIRE_LEN 448 B fragmented to 220-byte on-air chunks with sequence-numbered reassembly and 10 s timeout.
 - **iOS HTTP rendezvous and Wi-Fi Direct.** Not implemented.
 - **Desktop LAN data plane to discovered peers.** Loopback-only today.
 - **Life-safety sole comms.** Beta / experimental.

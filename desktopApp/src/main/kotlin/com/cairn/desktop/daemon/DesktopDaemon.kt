@@ -23,6 +23,7 @@ import com.cairn.core.routing.RoutingTable
 import com.cairn.core.util.AppResult
 import com.cairn.core.util.SecureLog
 import com.cairn.core.util.wipe
+import com.cairn.desktop.bearers.LoraBearerManager
 import io.ktor.client.HttpClient
 import kotlin.random.Random
 import kotlinx.coroutines.CoroutineScope
@@ -54,6 +55,7 @@ class DesktopDaemon(
     private val preferences: MeshPreferences,
     private val tracker: MixCapableTracker,
     private val torAvailability: TorAvailability = JvmTorAvailability(),
+    private val loraBearerManager: LoraBearerManager? = null,
 ) {
     private var scope: CoroutineScope? = null
     private val lifecycle = Mutex()
@@ -79,6 +81,11 @@ class DesktopDaemon(
                 replayCache.warmup()
                 draftQueue.warmup()
                 started.wireInbound()
+                // Pass mesh identity to LoRa bearer so it can set AT+ADDRESS
+                val meshIdResult = keys.meshId()
+                if (meshIdResult is AppResult.Success) {
+                    loraBearerManager?.configure(meshIdResult.value)
+                }
                 bearers.startAll()
                 reticulum.announce()
                 delay(Random.nextLong(500, 2_000))
@@ -172,6 +179,11 @@ class DesktopDaemon(
         val result = keys.rotateIdentity()
         if (result is AppResult.Success) {
             sendSignedAnnounce()
+            // Re-derive LoRa AT address for the new mesh identity
+            val meshIdResult = keys.meshId()
+            if (meshIdResult is AppResult.Success) {
+                loraBearerManager?.configure(meshIdResult.value)
+            }
         }
         return result
     }

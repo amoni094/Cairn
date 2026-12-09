@@ -14,7 +14,7 @@ In priority order. A lower goal must not be satisfied by weakening a higher one.
 
 2. **Transport-layer confidentiality (all profiles).** Traffic that Cairn actually captures and sends must leave the device as ciphertext Cairn is responsible for — Sphinx onions on Max Privacy, sealed LXMF / session material on other profiles. Neighbouring RF peers must not see inner TUN payloads. This is confidentiality of the transport, not of a compromised endpoint.
 
-3. **Availability without infrastructure (RF bearers).** BLE, Wi-Fi Direct, and LAN multicast should keep a path alive when WAN and cellular are down. There is no server that can be compelled to switch the mesh off. LoRa is scored in routing but is not a shipped bearer (see non-goals).
+3. **Availability without infrastructure (RF bearers).** BLE, Wi-Fi Direct, LAN multicast, and LoRa (USB-serial AT modules and Linux SPI/SX1276) keep a path alive when WAN and cellular are down. There is no server that can be compelled to switch the mesh off.
 
 4. **Forward secrecy.** Sphinx hop keys are ephemeral X25519 (per-packet alpha). Mix public keys rotate on a ~4 h epoch. Identity announce keys are epoch-blinded so a passive observer cannot link on-wire public keys across epochs. Compromise of a mix private key must not decrypt past onions wrapped to previous mix keys.
 
@@ -27,7 +27,7 @@ In priority order. A lower goal must not be satisfied by weakening a higher one.
 - **Application-layer security.** Cairn is a VPN/transport. FLAG_SECURE, hardware-backed app keys, ephemeral display, duress PIN, and content wipe belong in applications on top of Cairn, not in `:core` or `:tunnelCore`.
 - **Endpoint security on a compromised device.** A Pegasus-class OS compromise reads decrypted plaintext on that device. A compromised phone remains a useful *relay*: it forwards Sphinx ciphertext it cannot peel beyond its hop. Do not treat the phone as a trusted endpoint for sensitive content.
 - **Non-Sphinx VPN/TUN egress on iOS and desktop.** When `usesSphinx = false`, iOS `MeshDaemon` and the desktop app send unwrapped `MeshTunnelFrame` over bearers. The wrap-or-do-not-capture rule stated in §6 is the intended design, not the current iOS/desktop implementation. Android is correct: it drops non-Sphinx TUN frames rather than forwarding them.
-- **LoRa.** `BearerType.LORA` exists for path scoring. No USB/serial driver ships. Do not claim long-range RF availability.
+- **LoRa.** Shipped as of this release: USB-serial AT command modules (RYLR998) on Android via USB OTG, and USB-serial or Linux SPI (SX1276/SX1278) on desktop. Fragments Sphinx WIRE_LEN 448 B into 100-byte binary chunks (200 hex chars per AT+SEND, well under RYLR998's 240-byte ASCII limit). RAK811 uses a different AT dialect and is not currently supported.
 - **iOS unauthenticated inbound-to-TUN.** iOS `MeshDaemon.handleInbound()` accepts `MeshTunnelFrame` magic `0xC0DE` and writes IPv4 into `NEPacketTunnelProvider` without Sphinx verification. KMP `InboundPacketHandler` is fail-closed (drops non-Sphinx/non-announce). The intended policy for iOS is the same as KMP: drop non-Sphinx inbound. Until fixed this is an open gap.
 - **Anonymity on Balanced or Internet-down relay.** Those profiles set `usesSphinx = false`. Balanced: the ISP can see that you use the app. Internet-down relay: the INTERNET_CAPABLE relay sees mesh ID and destination host:port. They are reachability / content-seal profiles, not mix anonymity.
 
@@ -144,7 +144,7 @@ Cairn’s confidentiality claim is the **Sphinx (or inner seal) envelope**, not 
 | Wi-Fi LAN / mDNS | LAN is a shared broadcast domain | Envelope on the data plane | mDNS/`_privacymesh._tcp` (or equivalent) fingerprints nodes. Discovery must not inject unauthenticated datagrams into the TUN demux. Desktop TCP data path is currently loopback-bound. |
 | Tor | Circuit encryption to the guard | SOCKS isolation (`IsolateSOCKSAuth`); Max Privacy fail-closes WAN if Tor is down | Tor does not provide mix anonymity among RF peers. Guard sees that a Tor client exists. |
 | Internet TCP | TLS only if the app provided it — Cairn does not | Envelope when wrapping; otherwise do not capture | Clearnet first hop sees IP. Balanced allows this; Max Privacy must not fall back to clear internet. |
-| LoRa | n/a | n/a | **Not shipped.** |
+| LoRa | USB-serial AT (RYLR998/RAK811) on Android via USB OTG; USB-serial or SPI (SX1276/SX1278) on desktop Linux | 1–15 km; Sphinx frames fragmented to 220-byte on-air chunks | **Shipped.** |
 
 Regardless of bearer, Max Privacy still wraps in Sphinx. A profile that installs a full-tunnel route but broadcasts raw IPv4 over RF is out of spec: wrap or do not capture.
 

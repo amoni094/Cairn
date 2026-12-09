@@ -16,6 +16,7 @@ dependencies {
     implementation(libs.slf4j.simple)
     // core uses implementation(jna); that is not exported to consumers
     implementation(libs.jna)
+    implementation("com.fazecast:jSerialComm:2.10.4")
 }
 
 compose.desktop {

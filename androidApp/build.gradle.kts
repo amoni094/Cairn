@@ -116,6 +116,7 @@ dependencies {
     implementation(libs.security.crypto)
     implementation(libs.androidx.datastore.preferences)
     implementation(libs.material)
+    implementation("com.github.mik3y:usb-serial-for-android:3.7.4")
 
     testImplementation(libs.junit)
     testImplementation(libs.kotlinx.coroutines.test)

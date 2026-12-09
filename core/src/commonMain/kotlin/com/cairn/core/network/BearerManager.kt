@@ -5,9 +5,14 @@ import com.cairn.core.network.bearers.Bearer
 import com.cairn.core.routing.BearerType
 import com.cairn.core.routing.RoutingProfile
 import com.cairn.core.util.SecureLog
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 
 /**
  * Owns the active bearer set. Android injects BLE/Wi-Fi Direct/LAN/Tor;
@@ -22,6 +27,7 @@ class BearerManager(
     private val torAvailability: TorAvailability? = null,
     private val destHostLookup: (ByteArray) -> String? = { null },
 ) {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.Default)
     private val _state = MutableStateFlow(ConnectionState.SEARCHING)
     val state: StateFlow<ConnectionState> = _state.asStateFlow()
 
@@ -31,11 +37,18 @@ class BearerManager(
     suspend fun startAll() {
         bearers.forEach { it.start() }
         refresh()
+        // Watch for bearers that come up asynchronously (e.g. LoRa USB permission grant)
+        bearers.forEach { bearer ->
+            scope.launch {
+                bearer.isUp.collect { up -> if (up) refresh() }
+            }
+        }
     }
 
     suspend fun stopAll() {
         bearers.forEach { it.stop() }
         _state.value = ConnectionState.OFFLINE
+        scope.cancel()
     }
 
     fun attachInbound(handler: (ByteArray) -> Unit) {
@@ -120,6 +133,7 @@ class BearerManager(
             BearerType.WIFI_LAN,
             BearerType.BLE,
             BearerType.WIFI_DIRECT,
+            BearerType.LORA,
         )
     }
 }

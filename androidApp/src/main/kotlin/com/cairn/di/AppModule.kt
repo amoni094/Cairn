@@ -12,6 +12,7 @@ import com.cairn.core.network.ReticulumBridge
 import com.cairn.core.network.TorAvailability
 import com.cairn.core.network.AndroidMeshPreferences
 import com.cairn.core.network.bearers.BleBearerManager
+import com.cairn.core.network.bearers.LoraBearerManager
 import com.cairn.core.network.bearers.TorBearerManager
 import com.cairn.core.network.bearers.WifiDirectBearerManager
 import com.cairn.core.network.bearers.WifiLanBearerManager
@@ -67,13 +68,14 @@ object AppModule {
     @Singleton
     fun bearerManager(
         ble: BleBearerManager,
+        lora: LoraBearerManager,
         wifiDirect: WifiDirectBearerManager,
         wifiLan: WifiLanBearerManager,
         tor: TorBearerManager,
         prefs: MeshPreferences,
         torAvailability: TorAvailability,
     ): BearerManager = BearerManager(
-        listOf(ble, wifiDirect, wifiLan, tor),
+        listOf(ble, lora, wifiDirect, wifiLan, tor),
         profileProvider = { prefs.cachedProfile },
         torAvailability = torAvailability,
     )
