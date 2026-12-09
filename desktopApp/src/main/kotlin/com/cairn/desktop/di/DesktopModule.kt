@@ -77,7 +77,7 @@ object DesktopModule {
         single { DraftQueue(get(), get(), get(), get(), get(), get(), get(), get(), get(), get(), get()) }
         single { AnnounceHandler(get(), get(), get(), get()) }
         single { ReticulumBridge(isLowRam = false) }
-        single { TcpBearerManager() }
+        single { TcpBearerManager.create(lanSend = false) }
         single<TorAvailability> { JvmTorAvailability() }
         single { TorBearerManager(get()) }
         single { LoraBearerManager.create() }

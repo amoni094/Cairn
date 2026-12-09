@@ -84,7 +84,7 @@ class VpnViewModel @Inject constructor(
     init {
         viewModelScope.launch {
             pathSelector.routeProposalFlow.collect { proposal ->
-                // TODO: wire a real approval UI before enabling requireRouteApproval.
+                // No interactive approval UI: fail closed (complete(false)) when requireRouteApproval=true.
                 val requireApproval = preferences.advancedRoutingConfig().requireRouteApproval
                 if (requireApproval) {
                     proposal.approval.complete(false)

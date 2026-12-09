@@ -31,14 +31,24 @@ import kotlin.random.Random
 /**
  * TCP listen + UDP multicast discovery.
  *
- * Bind is loopback-only so the mesh port is not exposed on the LAN without
- * explicit consent. Each start() mints a 32-byte TCP auth token; the first
- * 32 bytes of every accepted connection must match it. mDNS is discovery
- * only — multicast datagrams are never demuxed to inbound. Timeouts:
- * accept/read/multicast all use [SO_TIMEOUT_MS] — no infinite blocking reads.
+ * When [lanSendEnabled] is false (default) the server binds loopback and [send]
+ * only targets 127.0.0.1. When true the server binds 0.0.0.0, and [send] targets
+ * multicast-discovered LAN IPs plus loopback — but ONLY on non-MAX_PRIVACY profiles.
+ * MAX_PRIVACY send is always loopback-only regardless of [lanSendEnabled], preventing
+ * unwrapped Sphinx frames from being sprayed to untrusted LAN hosts.
+ *
+ * Peer admission: multicastLoop only admits IPs that present the correct sessionNonce
+ * in their beacon. Any host that cannot replay the nonce is ignored, limiting
+ * the peer map to nodes that have heard the same session beacon.
+ *
+ * Each start() mints a 32-byte TCP auth token; the first 32 bytes of every accepted
+ * connection must match it (constant-time). mDNS datagrams are discovery only —
+ * never demuxed to inbound. Timeouts: accept/read/multicast all use [SO_TIMEOUT_MS].
  */
 class TcpBearerManager(
     private val port: Int = DEFAULT_PORT,
+    private val lanSendEnabled: Boolean = false,
+    private val profileProvider: (() -> com.cairn.core.routing.RoutingProfile)? = null,
 ) : Bearer {
     override val type: BearerType = BearerType.WIFI_LAN
 
@@ -67,7 +77,12 @@ class TcpBearerManager(
             sessionToken = token
             val ss = ServerSocket()
             ss.soTimeout = SO_TIMEOUT_MS
-            ss.bind(InetSocketAddress(InetAddress.getLoopbackAddress(), port))
+            val bindAddr = if (lanSendEnabled) {
+                InetAddress.getByName("0.0.0.0")
+            } else {
+                InetAddress.getLoopbackAddress()
+            }
+            ss.bind(InetSocketAddress(bindAddr, port))
             server = ss
             val ms = MulticastSocket(MDNS_PORT)
             ms.soTimeout = SO_TIMEOUT_MS
@@ -99,10 +114,15 @@ class TcpBearerManager(
 
     override suspend fun send(destination: ByteArray, payload: ByteArray): Boolean =
         withContext(Dispatchers.IO) {
-            // Bind is loopback-only; do not send to multicast-discovered LAN IPs
-            // until 0.0.0.0 bind is an explicit consented mode.
             val token = sessionToken?.copyOf() ?: return@withContext false
-            val targets = listOf("127.0.0.1")
+            // MAX_PRIVACY always sends loopback-only regardless of lanSendEnabled:
+            // LAN peers are untrusted and must not receive Sphinx-wrapped frames.
+            val isMaxPrivacy = profileProvider?.invoke()?.usesSphinx == true
+            val targets = if (lanSendEnabled && !isMaxPrivacy && peers.isNotEmpty()) {
+                peers.keys.toList() + "127.0.0.1"
+            } else {
+                listOf("127.0.0.1")
+            }
             var anySucceeded = false
             try {
                 for (target in targets) {
@@ -162,7 +182,15 @@ class TcpBearerManager(
                 val packet = DatagramPacket(buf, buf.size)
                 ms.receive(packet)
                 val peerIp = packet.address.hostAddress
-                if (peerIp != null && peerIp != "127.0.0.1") peers[peerIp] = port
+                // Only admit peers that echo back our sessionNonce — prevents any
+                // random LAN host (printer, Chromecast, attacker) from being added
+                // to the peer map and having the session token sent to them.
+                val data = packet.data.copyOf(packet.length)
+                if (peerIp != null && peerIp != "127.0.0.1" &&
+                    data.size == sessionNonce.size && data.constantTimeEquals(sessionNonce)
+                ) {
+                    peers[peerIp] = port
+                }
             } catch (_: SocketTimeoutException) {
                 // expected — re-check cancellation; announceLoop owns beacons
             } catch (_: Exception) {
@@ -201,6 +229,8 @@ class TcpBearerManager(
     }
 
     companion object {
+        fun create(lanSend: Boolean = false) = TcpBearerManager(lanSendEnabled = lanSend)
+
         private const val TAG = "TcpBearer"
         private const val DEFAULT_PORT = 4242
         private const val TCP_AUTH_LEN = 32

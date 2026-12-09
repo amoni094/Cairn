@@ -20,7 +20,7 @@ Cairn removes that single point of control. There is no server to compel. The in
 
 **On iOS** a native Swift `NEPacketTunnelProvider` (not a Kotlin Multiplatform target) can run as a system VPN on a physical device. See [iosApp/README-ios.md](iosApp/README-ios.md).
 
-**When the internet and mobile networks are down** — same-LAN nodes find each other automatically via mDNS / NSD. Nearby devices connect via Wi-Fi Direct or BLE without a router. LoRa is modelled in the routing layer; a platform serial driver is not shipped yet. As long as a chain of devices exists between sender and recipient, traffic can transit.
+**When the internet and mobile networks are down** — same-LAN nodes find each other automatically via mDNS / NSD. Nearby devices connect via Wi-Fi Direct or BLE without a router. LoRa is a shipped bearer on Android (USB OTG, RYLR998 AT) and desktop (USB serial AT module or SPI SX1276/SX1278). iOS has no LoRa yet. As long as a chain of devices exists between sender and recipient, traffic can transit.
 
 ---
 
@@ -43,7 +43,7 @@ Packets are carried over whichever physical links are actually wired on that pla
 | BLE (Bluetooth Low Energy) | ~10–50 m | Android `BleBearerManager`; iOS `BleBearer.swift`. Not on desktop. |
 | Wi-Fi Direct | ~100–200 m | Android only (`WifiDirectBearerManager`). |
 | Wi-Fi LAN (mDNS / NSD) | Local network | Android NSD; iOS UDP multicast + unicast; desktop TCP LAN bearer (discovery via multicast; data plane currently loopback-only). |
-| LoRa radio | 1–15 km | `BearerType.LORA` is used in path scoring. **No USB/serial driver on any platform yet.** |
+| LoRa radio | 1–15 km | Android USB OTG (`mik3y/usb-serial-for-android`, RYLR998 AT: auto-detect, permission, `AT+ADDRESS`/`NETWORKID`/`BAND`/`CRFOP`). Desktop auto-detects `ttyUSB`/`ttyACM` AT **or** `/dev/spidev0.0` (SX1276/SX1278, JNA ioctl, `RegVersion` check). Sphinx `WIRE_LEN` 448 B is fragmented into 100-byte binary chunks (200 hex chars per `AT+SEND`, within RYLR998's 240-byte ASCII Data limit). `BearerType.LORA` penalty 0.1. RAK811 AT dialect and iOS are not supported. No Settings UI for serial port path. |
 | Tor | Global | Android, desktop, and iOS probe local SOCKS on 9050 then 9150 (never this app's inbound `:1080`). |
 
 Balanced fail-over order in `BearerManager.send` is Tor → internet → Wi-Fi LAN → BLE → Wi-Fi Direct (not RF-first). Max Privacy still requires RF mix peers for Sphinx paths and will not fall back to clear internet if Tor is down for a WAN destination.
@@ -185,12 +185,12 @@ cd iosApp && make test
 
 A LoRa relay is intended to extend the mesh over kilometres with no towers or internet. Phones on BLE or Wi-Fi Direct only reach about 100–200 m.
 
-**Status:** `BearerType.LORA` exists for routing/scoring. No platform serial driver, Settings UI device path, or bundled firmware is in this repository yet. The notes below are the planned hardware setup, not a working in-app configuration screen.
+**Status:** LoRa is a shipped bearer on Android and desktop (`BearerType.LORA`, path-scoring penalty 0.1). There is still no Settings UI for the serial port path, no bundled firmware, and no iOS driver. RAK811 uses a different AT dialect and is not supported. The notes below are the hardware setup for the shipped drivers, not an in-app configuration screen.
 
-Hardware (when a driver ships): a sub-GHz LoRa module (Heltec LoRa 32 or LilyGO T-Beam, about AU$25–50) plus any always-on host — Raspberry Pi 4, an old Android phone, or a laptop. Phones cannot do LoRa natively.
+Hardware: a sub-GHz LoRa module (Heltec LoRa 32 or LilyGO T-Beam, about AU$25–50) plus any always-on host — Raspberry Pi 4, an old Android phone, or a laptop. Phones cannot do LoRa natively (Android uses USB OTG to an external module).
 
 ```bash
-# Planned Linux serial device (macOS is typically /dev/cu.usbserial-*)
+# Desktop auto-detects ttyUSB/ttyACM (macOS is typically /dev/cu.usbserial-*) or SPI /dev/spidev0.0
 device=/dev/ttyUSB0
 baud=115200
 ```
@@ -203,8 +203,8 @@ Place it high, with clear line of sight. Use 915 MHz in Australia and the US, 86
 
 This is **beta / experimental** software. Do not rely on it as your sole means of communication in a life-safety situation.
 
-- **LoRa:** routing enum only. No USB/serial bearer implementation; platform drivers are not bundled.
-- **iOS:** `iosApp/` has SwiftUI host, `NEPacketTunnelProvider`, BLE, Wi-Fi LAN, and local Tor SOCKS. No Wi-Fi Direct, no LoRa, no HTTP rendezvous. Tunnel does not run in Simulator.
+- **LoRa:** shipped on Android (USB OTG, RYLR998 AT) and desktop (USB serial AT or SPI SX1276/SX1278). Sphinx packets are fragmented to fit RYLR998. No iOS driver, no Settings UI serial-port path, no bundled firmware, no RAK811.
+- **iOS:** `iosApp/` has SwiftUI host, `NEPacketTunnelProvider`, BLE, Wi-Fi LAN, and local Tor SOCKS. No Wi-Fi Direct, no LoRa yet, no HTTP rendezvous. Tunnel does not run in Simulator.
 - **Desktop LAN:** mDNS-style discovery exists; the TCP data path binds loopback and does not yet send to discovered LAN IPs.
 - **Windows TUN:** uses [Wintun](https://www.wintun.net/) (MIT, WireGuard LLC). Release installers bundle the DLL; source builds need `wintun.dll` in the app directory, on PATH, or at `desktopApp/src/main/resources/win32-x86-64/wintun.dll`.
 - **WAN rendezvous:** `GET /peers` requires a bearer token issued by `POST /peers`. The service is still untrusted infrastructure (no end-to-end authentication of peer records). Self-host it; do not treat a public instance as trusted. iOS does not call it yet.
@@ -223,13 +223,13 @@ privacy-mesh-kmp/          (Gradle rootProject.name = "cairn")
 ├── tunnelCore/       Tunnel abstraction: IPv4 packet parser, NAT session table,
 │                     MeshTunnelEngine (tun↔mesh bridge), SOCKS5 CONNECT server.
 ├── androidApp/       Android: VpnService, VPN UI, settings.
-│                     Bearers: BLE, Wi-Fi Direct, Wi-Fi LAN, Tor.
+│                     Bearers: BLE, Wi-Fi Direct, Wi-Fi LAN, Tor, LoRa (USB OTG / RYLR998).
 ├── desktopApp/       JVM: TUN (Linux/macOS via JNA, Windows Wintun),
 │                     SOCKS5 proxy (port 1080), tunnel status UI.
-│                     Bearers: TCP LAN, Tor.
+│                     Bearers: TCP LAN, Tor, LoRa (ttyUSB/ttyACM AT or SPI SX1276/SX1278).
 ├── iosApp/           Swift: CairnCore + CairnTunnel (NEPacketTunnelProvider),
 │                     SwiftUI host, Package.swift, Cairn.xcodeproj.
-│                     Bearers: BLE, Wi-Fi LAN, Tor. See iosApp/README-ios.md.
+│                     Bearers: BLE, Wi-Fi LAN, Tor. No LoRa yet. See iosApp/README-ios.md.
 └── rendezvousServer/ Ktor HTTP rendezvous service for WAN peer discovery.
 ```
 

@@ -13,8 +13,8 @@ import kotlinx.coroutines.delay
  * 9150. Never 1080. If MAX_PRIVACY and nothing is listening, fires Orbot START
  * and re-probes for up to 10s.
  *
- * TODO: embed tor-android (native library is not currently linked). Do not start
- * an in-process Tor daemon from this class until that dependency exists.
+ * Probes for an external Tor process (Orbot or Tor Browser). Embedding tor-android
+ * is a future enhancement; this class does not start a daemon.
  */
 class AndroidTorAvailability(
     private val context: Context,

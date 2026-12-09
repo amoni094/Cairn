@@ -1,15 +1,15 @@
 package com.cairn.vpn
 
-/**
- * Minimal in-tunnel DNS stub. Queries to the VPN DNS address get NXDOMAIN.
- * TODO: Wire to mesh-aware resolver when available.
- */
-internal object DnsNxdomainStub {
+// Resolves *.cairn.mesh to the mesh DNS IP; returns NXDOMAIN for all other names.
+internal object MeshDnsStub {
     private const val PROTO_UDP = 17
     private const val DNS_PORT = 53
     private const val IPV4_HEADER_LEN = 20
     private const val UDP_HEADER_LEN = 8
     private const val DNS_HEADER_LEN = 12
+    private const val ANSWER_LEN = 16
+    private const val MESH_SUFFIX = ".cairn.mesh"
+    private const val MESH_APEX = "cairn.mesh"
 
     fun replyIfQuery(packet: ByteArray, dnsIpv4: ByteArray): ByteArray? {
         if (dnsIpv4.size != 4) return null
@@ -26,16 +26,37 @@ internal object DnsNxdomainStub {
         val dns = packet.copyOfRange(dnsOff, packet.size)
         val qd = ((dns[4].toInt() and 0xff) shl 8) or (dns[5].toInt() and 0xff)
         val qEnd = questionEnd(dns, qd) ?: return null
-        val dnsOut = ByteArray(qEnd)
+        val qname = qnameFromQuestion(dns) ?: return null
+        val mesh = isCairnMeshName(qname)
+        val dnsOut = ByteArray(qEnd + if (mesh) ANSWER_LEN else 0)
         dns.copyInto(dnsOut, 0, 0, qEnd)
         dnsOut[2] = ((dns[2].toInt() and 0x01) or 0x80).toByte()
-        dnsOut[3] = 0x03
+        dnsOut[3] = if (mesh) 0x00 else 0x03
         dnsOut[6] = 0
-        dnsOut[7] = 0
+        dnsOut[7] = if (mesh) 1 else 0
         dnsOut[8] = 0
         dnsOut[9] = 0
         dnsOut[10] = 0
         dnsOut[11] = 0
+        if (mesh) {
+            var o = qEnd
+            dnsOut[o++] = 0xC0.toByte()
+            dnsOut[o++] = 0x0C
+            dnsOut[o++] = 0x00
+            dnsOut[o++] = 0x01
+            dnsOut[o++] = 0x00
+            dnsOut[o++] = 0x01
+            dnsOut[o++] = 0x00
+            dnsOut[o++] = 0x00
+            dnsOut[o++] = 0x00
+            dnsOut[o++] = 0x3C
+            dnsOut[o++] = 0x00
+            dnsOut[o++] = 0x04
+            dnsOut[o++] = dnsIpv4[0]
+            dnsOut[o++] = dnsIpv4[1]
+            dnsOut[o++] = dnsIpv4[2]
+            dnsOut[o++] = dnsIpv4[3]
+        }
         val total = IPV4_HEADER_LEN + UDP_HEADER_LEN + dnsOut.size
         val out = ByteArray(total)
         packet.copyInto(out, 0, 0, IPV4_HEADER_LEN + UDP_HEADER_LEN)
@@ -62,6 +83,34 @@ internal object DnsNxdomainStub {
         out[10] = ((sum ushr 8) and 0xff).toByte()
         out[11] = (sum and 0xff).toByte()
         return out
+    }
+
+    private fun isCairnMeshName(qname: String): Boolean {
+        val n = qname.trimEnd('.').lowercase()
+        return n == MESH_APEX || n.endsWith(MESH_SUFFIX)
+    }
+
+    private fun qnameFromQuestion(dns: ByteArray): String? {
+        val labels = ArrayList<String>()
+        var i = DNS_HEADER_LEN
+        var jumps = 0
+        while (i < dns.size && jumps < 10) {
+            val len = dns[i].toInt() and 0xff
+            when {
+                len == 0 -> return labels.joinToString(".")
+                len and 0xc0 == 0xc0 -> {
+                    if (i + 1 >= dns.size) return null
+                    i = ((len and 0x3f) shl 8) or (dns[i + 1].toInt() and 0xff)
+                    jumps++
+                }
+                else -> {
+                    if (i + 1 + len > dns.size) return null
+                    labels.add(String(dns, i + 1, len, Charsets.US_ASCII))
+                    i += 1 + len
+                }
+            }
+        }
+        return null
     }
 
     private fun questionEnd(dns: ByteArray, qdCount: Int): Int? {

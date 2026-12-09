@@ -44,8 +44,8 @@ import kotlinx.coroutines.withContext
 
 /**
  * System [VpnService] that intercepts device IPv4 traffic and feeds it to
- * [MeshTunnelEngine]. DNS queries to [DNS_ADDRESS] are answered NXDOMAIN
- * in-process (no leak to the real resolver).
+ * [MeshTunnelEngine]. DNS queries to [DNS_ADDRESS] are answered in-process
+ * (*.cairn.mesh → mesh DNS IP; other names NXDOMAIN; no leak to the real resolver).
  */
 @AndroidEntryPoint
 class MeshVpnService : VpnService() {
@@ -70,17 +70,19 @@ class MeshVpnService : VpnService() {
         super.onCreate()
         ensureChannel()
         startInForeground()
-        // Without this collector every MAX_PRIVACY frame stalls approvalTimeoutMs then drops.
-        // TODO: wire a real approval UI before enabling requireRouteApproval.
+        // Collect routeProposalFlow here (process-scoped, lives with the Service)
+        // AND in VpnViewModel (UI-scoped, for display). MeshVpnService is the
+        // fail-safe owner: it auto-approves when requireApproval=false and fails
+        // closed when true and the UI is not alive to respond.
         scope.launch {
             pathSelector.routeProposalFlow.collect { proposal ->
-                val requireApproval = preferences.advancedRoutingConfig().requireRouteApproval
-                if (!requireApproval) {
+                if (!proposal.requireApproval) {
                     proposal.approval.complete(true)
-                } else {
-                    SecureLog.w(TAG, "requireRouteApproval=true but no UI wired; failing closed")
-                    proposal.approval.complete(false)
                 }
+                // When requireApproval=true, VpnViewModel's collector completes the
+                // approval. If the ViewModel is dead, the approval times out in
+                // PathSelector.awaitApproval (approvalTimeoutMs) and fails closed.
+                // Do not complete(false) here — that would race the ViewModel.
             }
         }
         egressJob = scope.launch { drainEgress() }
@@ -224,7 +226,7 @@ class MeshVpnService : VpnService() {
                     n == 0 -> delay(NON_BLOCKING_IDLE_MS)
                     else -> {
                         val pkt = buffer.copyOf(n)
-                        val dnsReply = DnsNxdomainStub.replyIfQuery(pkt, DNS_IPV4)
+                        val dnsReply = MeshDnsStub.replyIfQuery(pkt, DNS_IPV4)
                         if (dnsReply != null) {
                             runCatching { liveEngine.tunWriter?.write(dnsReply) }
                             continue

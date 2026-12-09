@@ -83,6 +83,9 @@ fun App(onClose: () -> Unit) {
                         loopProbes = loopProbes,
                     )
                 } else {
+                    // Non-Sphinx profiles (BALANCED, INTERNET_DOWN) send MeshTunnelFrame unwrapped.
+                    // This is intentional: anonymity is not a goal of these profiles (see SECURITY_DESIGN.md §6).
+                    // MAX_PRIVACY always goes through SphinxEgress.wrapAndSend above.
                     daemon.bearers.sendOnAll(ByteArray(SphinxLayer.DEST_LEN), frame)
                 }
             }
@@ -94,8 +97,7 @@ fun App(onClose: () -> Unit) {
         }
     }
     LaunchedEffect(pathSelector) {
-        // TODO: wire a real approval UI when requireRouteApproval=true
-        // RouteApprovalDialog below is that UI; do not auto-complete(true) here.
+        // RouteApprovalDialog is wired below; collect here to trigger recomposition.
         pathSelector.routeProposalFlow.collect { pendingProposal = it }
     }
     DisposableEffect(Unit) {

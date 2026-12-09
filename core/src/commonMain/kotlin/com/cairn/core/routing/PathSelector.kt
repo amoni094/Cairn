@@ -164,8 +164,17 @@ class PathSelector @Inject constructor(
             },
             approval = CompletableDeferred(),
         )
-        _routeProposalFlow.emit(proposal)
-        val approved = withTimeoutOrNull(timeoutMs) { proposal.approval.await() }
+        // tryEmit drops silently when buffer is full — wrap in a timeout so a
+        // buffer-full scenario (no active subscriber) fails closed within approvalTimeoutMs
+        // rather than suspending indefinitely on emit().
+        val emitted = withTimeoutOrNull(timeoutMs) { _routeProposalFlow.emit(proposal); true } ?: false
+        if (!emitted) {
+            proposal.approval.cancel()
+            return AppResult.Failure(FAILURE_ROUTE_REJECTED)
+        }
+        val approved = withTimeoutOrNull(timeoutMs) {
+            proposal.approval.await()
+        }
         if (approved != true) {
             if (proposal.approval.isActive) {
                 proposal.approval.cancel()

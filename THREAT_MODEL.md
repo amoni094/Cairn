@@ -18,7 +18,7 @@ There is no central Cairn infrastructure to compel. Devices communicate over Blu
 
 - Decrypted content on a compromised endpoint. Sphinx routing hides who is communicating with whom at the mix layer (Max Privacy only). It does not protect decrypted content on a compromised endpoint. Applications built on Cairn should implement their own endpoint security (hardware-backed keys, ephemeral plaintext, no disk caching).
 - Application-layer authentication, integrity, or confidentiality of the apps whose traffic is tunneled.
-- Association or mix unlinkability on **Balanced** or **Internet-down relay**: Sphinx is **not** used on those profiles. `RoutingProfile.usesSphinx` is true only for `MAX_PRIVACY`. On Android, non-Sphinx TUN frames captured by the VpnService are dropped (not meshed or leaked). On iOS and desktop, the VPN/TUN path sends unwrapped `MeshTunnelFrame` over bearers when Sphinx is off — sealed-LXMF applies to the messaging path, not to VPN-captured traffic on those platforms (open gap, see §9).
+- Association or mix unlinkability on **Balanced** or **Internet-down relay**: Sphinx is **not** used on those profiles. `RoutingProfile.usesSphinx` is true only for `MAX_PRIVACY`. On Android, non-Sphinx TUN frames captured by the VpnService are dropped (not meshed or leaked). On desktop, non-Sphinx TUN frames are sent as unwrapped `MeshTunnelFrame` only on non-MAX_PRIVACY profiles (intentional; sealed-LXMF applies to the messaging path, not to VPN-captured traffic). On iOS, the same intentional profile-conditional behaviour applies on the send side; the inbound path lacks Sphinx verification (open gap, see §9).
 - Reachability metadata on **Internet-down relay**: the relay sees mesh ID and destination host:port. Reachability tool, not an anonymity tool.
 - The fact that you use the app on **Balanced**: sealed LXMF content; ISP can still see that you use the app.
 - Peer-record authenticity at a rendezvous server: no end-to-end authentication of peer records. Self-host it; do not treat a public instance as trusted.
@@ -45,7 +45,7 @@ Each platform adapter is a trust boundary: code on one side of the OS VPN/TUN AP
 | **iOS `NEPacketTunnelProvider`** | Device VPN traffic on a physical device | BLE, Wi-Fi LAN (UDP multicast + unicast), local Tor SOCKS | Native Swift, not a KMP target. No Wi-Fi Direct, no HTTP rendezvous. Tunnel does not run in Simulator. |
 | **Rendezvous server** | HTTP `POST /peers` / authenticated `GET /peers` | Peer records and tokens, 10-minute TTL (`PeerStore.TTL_MS`) | Optional, self-hostable Ktor service. Untrusted infrastructure: no end-to-end authentication of peer records. iOS does not call it yet. LAN and RF discovery work without it. |
 
-Desktop LAN: mDNS-style discovery exists; the TCP data path binds loopback and does not yet send to discovered LAN IPs. Discovered peers are not a live data-plane trust boundary until that path is wired.
+Desktop LAN: mDNS discovery is active; `TcpBearerManager` defaults to `lanSendEnabled=false` (loopback-only send). LAN send is gated behind a flag requiring a full mutual-auth handshake; mDNS peer admission validates the sessionNonce beacon before admitting an IP to the peer map.
 
 ## 4. Threat actors
 
@@ -125,11 +125,11 @@ Balanced fail-over order in `BearerManager.send` is Tor → internet → Wi-Fi L
 
 - **Endpoint compromise.** Sphinx does not protect decrypted content on a compromised endpoint.
 - **Application-layer security.** Hardware-backed keys, ephemeral plaintext, and no disk caching are the responsibility of applications built on Cairn, not of `:core` / `:tunnelCore`.
-- **LoRa.** Shipped: USB-serial AT (RYLR998/RAK811) on Android via USB OTG; USB-serial or Linux SPI (SX1276/SX1278) on desktop. Sphinx WIRE_LEN 448 B fragmented to 220-byte on-air chunks with sequence-numbered reassembly and 10 s timeout.
+- **LoRa.** Shipped: USB-serial AT (RYLR998) on Android via USB OTG; USB-serial or Linux SPI (SX1276/SX1278) on desktop. Sphinx WIRE_LEN 448 B fragmented to 100-byte binary (200 hex char) on-air chunks with sequence-numbered reassembly and 10 s timeout. RAK811 AT dialect not yet implemented.
 - **iOS HTTP rendezvous and Wi-Fi Direct.** Not implemented.
-- **Desktop LAN data plane to discovered peers.** Loopback-only today.
+- **Desktop LAN data plane to discovered peers.** `TcpBearerManager` defaults to `lanSendEnabled=false` (loopback-only). The flag infrastructure exists; enabling it requires a working mutual-auth handshake between peers before the session token is exchanged. mDNS peer admission now validates the sessionNonce — only nodes that can replay the beacon nonce are added to the peer map. MAX_PRIVACY always routes loopback regardless of this flag.
 - **Life-safety sole comms.** Beta / experimental.
-- **iOS non-Sphinx TUN egress confidentiality.** iOS and desktop VPN paths emit unwrapped `MeshTunnelFrame` on bearers when Sphinx is off. This is an open implementation gap — the intended behaviour is wrap-or-do-not-capture.
+- **iOS non-Sphinx TUN egress confidentiality.** iOS inbound-to-TUN path (`handleInbound`) accepts `MeshTunnelFrame` magic `0xC0DE` and writes IPv4 to `NEPacketTunnelProvider` without Sphinx verification. This is an open implementation gap — the intended behaviour matches KMP `InboundPacketHandler`: drop non-Sphinx inbound.
 
 ## 10. Assumptions
 
